@@ -1,8 +1,18 @@
 from datetime import datetime
 from ipaddress import IPv4Address, IPv6Address
+from typing import Annotated
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Field
+
+
+def require_iso_timestamp(value):
+    if isinstance(value, str) and len(value) > 10 and value[10] == "T":
+        return value
+    raise ValueError("Expected an ISO 8601 timestamp with a timezone")
+
+
+EventTimestamp = Annotated[AwareDatetime, BeforeValidator(require_iso_timestamp)]
 
 
 class Login(BaseModel):
@@ -31,3 +41,11 @@ class EventResponse(BaseModel):
     source_ip: IPv4Address | IPv6Address | None
     username: str | None
     simulated_success: bool | None
+
+
+class EventPage(BaseModel):
+    items: list[EventResponse]
+    page: int
+    page_size: int
+    total: int
+    total_pages: int
