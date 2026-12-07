@@ -1,0 +1,121 @@
+name: cyberbee
+x-python: &python
+  build:
+    context: .
+    dockerfile: backend/Dockerfile
+  init: true
+x-db-env: &db-env
+  DATABASE_URL: ${DATABASE_URL:?Run python scripts/setup.py first}
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: cyberbee
+      POSTGRES_USER: cyberbee
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run python scripts/setup.py first}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks: [data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "cyberbee", "-d", "cyberbee"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    <<: *python
+    environment: *db-env
+    command: ["sh", "-ec", "alembic -c backend/alembic.ini upgrade head && python -m backend.app.seed"]
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [data]
+
+  backend:
+    <<: *python
+    environment:
+      <<: *db-env
+      DEMO_USERNAME: ${DEMO_USERNAME:?Run python scripts/setup.py first}
+      DEMO_PASSWORD_HASH: ${DEMO_PASSWORD_HASH:?Run python scripts/setup.py first}
+      SESSION_SIGNING_KEY: ${SESSION_SIGNING_KEY:?Run python scripts/setup.py first}
+      ALLOWED_ORIGINS: http://localhost:${FRONTEND_PORT:-5173},http://localhost:${API_PORT:-8000}
+    command: ["uvicorn", "backend.app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports: ["127.0.0.1:${API_PORT:-8000}:8000"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks: [data, web]
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/v1/health', timeout=2).close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  frontend:
+    build: ./frontend
+    init: true
+    ports: ["127.0.0.1:${FRONTEND_PORT:-5173}:5173"]
+    networks: [web]
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5173').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  cowrie:
+    build: ./honeypot
+    init: true
+    networks: [ssh-lab]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: none
+    volumes:
+      - cowrie-logs:/lab/var/log/cowrie
+    healthcheck:
+      test: ["CMD", "python", "-c", "assert any(line.split()[1:4:2] == ['00000000:08AE', '0A'] for line in open('/proc/net/tcp').readlines()[1:])"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  collector:
+    <<: *python
+    environment:
+      <<: *db-env
+      COWRIE_LOG_PATH: /logs/cowrie.json
+    command: ["python", "-m", "collector.app.worker"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      cowrie:
+        condition: service_healthy
+    networks: [data]
+    volumes:
+      - cowrie-logs:/logs:ro
+
+  ssh-client:
+    profiles: [lab]
+    build:
+      context: ./honeypot
+      dockerfile: client.Dockerfile
+    networks: [ssh-lab]
+    depends_on:
+      cowrie:
+        condition: service_healthy
+
+networks:
+  data:
+    internal: true
+  ssh-lab:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+  web: {}
+
+volumes:
+  postgres-data:
+  cowrie-logs:

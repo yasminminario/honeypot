@@ -1,0 +1,34 @@
+name: Foundation
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Configure throwaway credentials
+        run: |
+          python - <<'PY'
+          import getpass
+          import runpy
+          import secrets
+          password = secrets.token_urlsafe(24)
+          getpass.getpass = lambda _: password
+          runpy.run_path("scripts/setup.py", run_name="__main__")
+          PY
+      - name: Start lab services
+        run: docker compose up -d --build --wait --wait-timeout 120
+      - name: Python foundation tests
+        run: docker compose exec -T backend python -m pytest -q backend/tests collector/tests
+      - name: Frontend build and unit test
+        run: |
+          docker compose exec -T frontend npm run build
+          docker compose exec -T frontend npm test
+      - name: Stop lab services
+        if: always()
+        run: docker compose down -v
