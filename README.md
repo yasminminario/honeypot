@@ -8,7 +8,7 @@
 
 ## Local development
 
-The starter provides operator login, a dataset list, and a recent-events list and detail view. The [student task backlog](docs/development/tasks.md) and [two-week plan](docs/development/two-week-plan.md) cover the remaining features.
+The starter provides operator login, a dataset list, and a recent-events list and detail view.
 
 Install Docker Desktop with Linux containers enabled and Python 3.12. Run these commands in PowerShell from the repository root.
 
