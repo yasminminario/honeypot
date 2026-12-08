@@ -1,9 +1,12 @@
 import csv
 from io import StringIO, BytesIO
 from datetime import datetime, timezone
+from functools import lru_cache
 
 from reportlab.lib.pagesizes import A4
-from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
 from xml.sax.saxutils import escape
 
@@ -17,6 +20,20 @@ CSV_COLUMNS = (
     "username",
     "simulated_success",
 )
+
+
+@lru_cache(maxsize=1)
+def report_value_font():
+    name = "WenQuanYiZenHei"
+    pdfmetrics.registerFont(TTFont(name, "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc"))
+    return name
+
+
+def format_filter_value(value: object) -> str:
+    if isinstance(value, datetime):
+        return value.astimezone(timezone.utc).isoformat()
+    return str(value)
+
 
 def escape_csv_value(value: object) -> str:
     if value is None:
@@ -52,6 +69,7 @@ def generate_pdf(dataset, events, filters, findings) -> bytes:
     output = BytesIO()
     document = SimpleDocTemplate(output, pagesize=A4)
     styles = getSampleStyleSheet()
+    value_style = ParagraphStyle("ReportValue", parent=styles["Normal"], fontName=report_value_font())
     story = []
 
     story.append(Paragraph("CyberBee Security Report", styles["Title"]))
@@ -70,7 +88,7 @@ def generate_pdf(dataset, events, filters, findings) -> bytes:
     ))
 
     story.append(Paragraph(
-        f"Dataset: {escape(dataset.name)}", styles["Normal"]
+        f"Dataset: {escape(dataset.name)}", value_style
     ))
 
     story.append(Paragraph(
@@ -97,8 +115,8 @@ def generate_pdf(dataset, events, filters, findings) -> bytes:
     for label, value in active_filters.items():
         if value is not None:
             story.append(Paragraph(
-                f"{label}: {escape(str(value))}",
-                styles["Normal"]
+                f"{label}: {escape(format_filter_value(value))}",
+                value_style,
             ))
 
     if all(value is None for value in active_filters.values()):

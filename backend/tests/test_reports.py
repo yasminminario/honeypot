@@ -415,6 +415,31 @@ def test_pdf_report_content(client, report_datasets):
     assert "private-data" not in text
 
 
+def test_pdf_normalizes_offset_filter_bounds(client, report_datasets):
+    main_id, _, _, _ = report_datasets
+    response = client.get(
+        f"{ROOT}/{main_id}/export",
+        params={
+            "format": "pdf",
+            "from": "2026-02-01T12:00:10+02:00",
+            "to": "2026-02-01T05:00:20-05:00",
+        },
+    )
+    assert response.status_code == 200
+    text = extract_pdf_text(response.content)
+    assert "From (UTC): 2026-02-01T10:00:10+00:00" in text
+    assert "To (UTC): 2026-02-01T10:00:20+00:00" in text
+    assert "Total events: 2" in text
+
+
+def test_pdf_preserves_dataset_and_filter_characters():
+    dataset = SimpleNamespace(id=uuid4(), name="Laboratório 学生")
+    filters = EventFilterQuery(username="学生")
+    text = extract_pdf_text(generate_pdf(dataset, [], filters, evaluate_findings(dataset.id, [])))
+    assert "Dataset: Laboratório 学生" in text
+    assert "Username: 学生" in text
+
+
 def test_pdf_respects_filters(client, report_datasets):
     main_id, _, _, _ = report_datasets
 
