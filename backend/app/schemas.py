@@ -1,6 +1,6 @@
 from datetime import datetime
 from ipaddress import IPv4Address, IPv6Address
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Field
@@ -49,3 +49,39 @@ class EventPage(BaseModel):
     page_size: int
     total: int
     total_pages: int
+
+
+class FindingResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    rule: Literal["F-01", "F-02", "F-03"]
+    title: str
+    severity: Literal["low", "medium", "high"]
+    dataset_id: UUID
+    grouping_field: Literal["source_ip", "username"]
+    grouping_value: str
+    window_start: datetime
+    window_end: datetime
+    event_count: int
+    failed_attempt_count: int
+    simulated_success_count: int
+    simulated_success_label: str | None
+    description: str
+    evidence_event_ids: list[UUID]
+
+
+class FindingsSummary(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    total: int
+    by_rule: dict[str, int]
+    by_severity: dict[str, int]
+
+
+class FindingsResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    dataset_id: UUID
+    items: list[FindingResponse]
+    total: int
+    summary: FindingsSummary
