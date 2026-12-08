@@ -179,8 +179,10 @@ def _detect_failure_bursts(
                     simulated_success_count=0,
                     simulated_success_label=None,
                     description=(
-                        f"{len(matched)} failed SSH login events for {spec.grouping_field} "
-                        f"'{grouping_value}' within a {window_minutes}-minute rolling window."
+                        f"Episode evidence includes {len(matched)} failed SSH login events for "
+                        f"{spec.grouping_field} '{grouping_value}'. It combines qualifying rolling "
+                        f"windows of up to {window_minutes} minutes with at least "
+                        f"{spec.threshold} failures per window."
                     ),
                     evidence_event_ids=tuple(event.id for event in matched),
                 )
@@ -249,9 +251,11 @@ def _detect_success_after_failures(
                     simulated_success_count=success_count,
                     simulated_success_label=SIMULATED_SUCCESS_LABEL,
                     description=(
-                        f"Honeypot simulation alert: {failed_count} failed SSH login attempt(s) "
-                        f"followed by {success_count} simulated login success(es) from {source_ip} "
-                        f"within 10 minutes (emulated authentication only)."
+                        f"Honeypot simulation alert: episode evidence includes {failed_count} "
+                        f"failed SSH login attempt(s) and {success_count} simulated login "
+                        f"success(es) from {source_ip}. Each counted simulated success follows "
+                        f"at least {F03_FAILED_THRESHOLD} failures within the preceding "
+                        f"{F03_WINDOW // timedelta(minutes=1)} minutes."
                     ),
                     evidence_event_ids=tuple(event.id for event in matched),
                 )

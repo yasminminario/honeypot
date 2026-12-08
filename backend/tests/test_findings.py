@@ -282,6 +282,37 @@ def test_f03_overlapping_successes_deduplicate_and_distinct_episodes_split():
     assert f03[1].evidence_event_ids == tuple(e.id for e in (*ep1_fails, ep1_succ1, ep1_succ2))
 
 
+@pytest.mark.parametrize(("rule", "minutes"), [("F-01", 5), ("F-02", 10)])
+def test_failure_burst_description_distinguishes_episode_from_windows(rule, minutes):
+    dataset_id = uuid4()
+    events = [make_event(dataset_id, offset * minutes * 15) for offset in range(7)]
+
+    finding, = [item for item in evaluate_findings(dataset_id, events).items if item.rule == rule]
+    assert finding.window_end - finding.window_start > timedelta(minutes=minutes)
+    assert finding.failed_attempt_count == 7
+    assert finding.evidence_event_ids == tuple(event.id for event in events)
+    assert "Episode evidence includes 7 failed SSH login events" in finding.description
+    assert f"windows of up to {minutes} minutes with at least 5 failures per window" in finding.description
+
+
+def test_simulated_success_description_distinguishes_episode_from_windows():
+    dataset_id = uuid4()
+    failures = [make_event(dataset_id, seconds) for seconds in (0, 60, 120, 480, 510, 570)]
+    successes = [
+        make_event(dataset_id, seconds, event_type=SUCCESS_EVENT_TYPE, simulated_success=True)
+        for seconds in (540, 1020)
+    ]
+
+    finding, = [
+        item for item in evaluate_findings(dataset_id, failures + successes).items if item.rule == "F-03"
+    ]
+    assert finding.window_end - finding.window_start == timedelta(minutes=17)
+    assert (finding.failed_attempt_count, finding.simulated_success_count) == (6, 2)
+    assert set(finding.evidence_event_ids) == {event.id for event in failures + successes}
+    assert "episode evidence includes 6 failed SSH login attempt(s) and 2 simulated" in finding.description
+    assert "Each counted simulated success follows at least 3 failures within the preceding 10 minutes" in finding.description
+
+
 def test_determinism_timezone_ipv6_canonicalization_and_dataset_scoping():
     dataset_a = uuid4()
     dataset_b = uuid4()
