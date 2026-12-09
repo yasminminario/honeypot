@@ -344,6 +344,32 @@ def test_identical_session_keys_across_datasets_remain_isolated(client, session_
     assert client.get(f"{ROOT}/{other_id}/sessions/other-only").status_code == 200
 
 
+def test_session_detail_opens_listed_key_containing_slash(client, session_datasets):
+    main_id, other_id, _, _, _, _ = session_datasets
+    event_id = uuid4()
+    session_key = "batch/a"
+    with engine().begin() as db:
+        db.execute(Event.__table__.insert(), {
+            "id": event_id,
+            "dataset_id": main_id,
+            "fingerprint": event_id.hex * 2,
+            "session_key": session_key,
+            "occurred_at": BASE_TIME,
+            "event_type": CONNECTED,
+        })
+
+    base = f"{ROOT}/{main_id}/sessions"
+    listed = client.get(base)
+    assert listed.status_code == 200
+    item = next(item for item in listed.json()["items"] if item["session_key"] == session_key)
+    encoded_key = quote(item["session_key"], safe="")
+    detail = client.get(f"{base}/{encoded_key}")
+    assert detail.status_code == 200
+    assert detail.json()["session_key"] == session_key
+    assert [row["id"] for row in detail.json()["events"]] == [str(event_id)]
+    assert client.get(f"{ROOT}/{other_id}/sessions/{encoded_key}").status_code == 404
+
+
 def test_sessions_run_on_seeded_lab_dataset(client):
     list_resp = client.get(f"{ROOT}/{LAB_DATASET_ID}/sessions")
     assert list_resp.status_code == 200, list_resp.text

@@ -97,7 +97,7 @@ def sessions(
 
 
 @router.get(
-    "/{session_key}",
+    "/{session_key:path}",
     response_model=SessionDetailResponse,
     responses={404: {"description": "Dataset or session not found"}},
 )
