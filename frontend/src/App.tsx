@@ -4,10 +4,14 @@ import { Datasets } from "./pages/Datasets";
 import { EventDetail, Events } from "./pages/Events";
 import { Login } from "./pages/Login";
 import { Overview } from "./pages/Overview";
+import { Sessions } from "./pages/Sessions";
+import { Findings } from "./pages/Findings";
+import { Reports } from "./pages/Reports";
 
 export type AppRoute =
   | { kind: "datasets" }
-  | { kind: "overview"; datasetId: string }
+  | { kind: "overview"; datasetId: string; initialQuery?: string }
+  | { kind: "sessions" | "findings" | "reports"; datasetId: string; initialQuery: string }
   | { kind: "events"; datasetId: string; initialQuery: string }
   | { kind: "event-detail"; datasetId: string; eventId: string; returnQuery: string }
   | { kind: "not-found" };
@@ -36,10 +40,13 @@ export function parseRoute(hash: string): AppRoute {
   if (parts[0] === "datasets" && parts[1]) {
     const datasetId = parts[1];
     if (parts.length === 2 || (parts.length === 3 && parts[2] === "overview")) {
-      return { kind: "overview", datasetId };
+      return { kind: "overview", datasetId, ...(query ? { initialQuery: query } : {}) };
     }
     if (parts.length === 3 && parts[2] === "events") {
       return { kind: "events", datasetId, initialQuery: query };
+    }
+    if (parts.length === 3 && (parts[2] === "sessions" || parts[2] === "findings" || parts[2] === "reports")) {
+      return { kind: parts[2], datasetId, initialQuery: query };
     }
     if (parts.length === 4 && parts[2] === "events" && parts[3]) {
       return { kind: "event-detail", datasetId, eventId: parts[3], returnQuery: query };
@@ -50,6 +57,14 @@ export function parseRoute(hash: string): AppRoute {
   }
 
   return { kind: "not-found" };
+}
+
+export function datasetViewHref(datasetId: string, view: "overview" | "events" | "sessions" | "findings" | "reports", query = ""): string {
+  return `#/datasets/${encodeURIComponent(datasetId)}/${view}${query ? `?${query}` : ""}`;
+}
+
+export function navigationQuery(route: AppRoute): string {
+  return "initialQuery" in route ? route.initialQuery ?? "" : "returnQuery" in route ? route.returnQuery : "";
 }
 
 export default function App() {
@@ -76,6 +91,7 @@ export default function App() {
   }, []);
 
   const handleExpired = useCallback(() => {
+    setAuthError("Your login session has expired. Please sign in again.");
     setSignedIn(false);
     setDatasets([]);
   }, []);
@@ -118,18 +134,28 @@ export default function App() {
   }
 
   const route = parseRoute(hash);
-  const activeDatasetId =
-    route.kind === "overview" || route.kind === "events" || route.kind === "event-detail"
-      ? route.datasetId
-      : undefined;
+  const activeDatasetId = "datasetId" in route ? route.datasetId : undefined;
+  const activeQuery = navigationQuery(route);
   const selectedDataset = activeDatasetId
     ? datasets.find((item) => item.id === activeDatasetId)
     : undefined;
 
+  // Update the current history entry when filters are applied, not while typing.
+  const updateEventQuery = useCallback((datasetId: string, query: string) => {
+    const current = parseRoute(location.hash);
+    if (current.kind !== "events" || current.datasetId !== datasetId) return;
+    const next = datasetViewHref(datasetId, "events", query);
+    if (next !== location.hash) {
+      history.replaceState(history.state, "", next);
+      setHash(next);
+    }
+  }, []);
+
   function switchDataset(nextDatasetId: string) {
     if (!nextDatasetId || nextDatasetId === activeDatasetId) return;
-    const targetView = route.kind === "events" ? "events" : "overview";
-    location.hash = `#/datasets/${encodeURIComponent(nextDatasetId)}/${targetView}`;
+    // A different dataset gets fresh filters and no old evidence identifiers.
+    const targetView = route.kind === "events" || route.kind === "sessions" || route.kind === "findings" || route.kind === "reports" ? route.kind : "overview";
+    location.hash = datasetViewHref(nextDatasetId, targetView);
   }
 
   return (
@@ -175,19 +201,25 @@ export default function App() {
             {activeDatasetId && (
               <>
                 <a
-                  href={`#/datasets/${encodeURIComponent(activeDatasetId)}/overview`}
+                  href={datasetViewHref(activeDatasetId, "overview", activeQuery)}
                   aria-current={route.kind === "overview" ? "page" : undefined}
                 >
                   Overview
                 </a>
                 <a
-                  href={`#/datasets/${encodeURIComponent(activeDatasetId)}/events`}
+                  href={datasetViewHref(activeDatasetId, "events", activeQuery)}
                   aria-current={
                     route.kind === "events" || route.kind === "event-detail" ? "page" : undefined
                   }
                 >
                   Events
                 </a>
+                {(["sessions", "findings", "reports"] as const).map((view) => (
+                  <a key={view} href={datasetViewHref(activeDatasetId, view, activeQuery)}
+                    aria-current={route.kind === view ? "page" : undefined}>
+                    {view[0].toUpperCase() + view.slice(1)}
+                  </a>
+                ))}
               </>
             )}
             <button type="button" onClick={logout}>
@@ -225,6 +257,7 @@ export default function App() {
       {signedIn && route.kind === "overview" && (
         <Overview
           key={`overview:${route.datasetId}`}
+          initialQuery={route.initialQuery}
           datasetId={route.datasetId}
           datasetName={selectedDataset?.name}
           onExpired={handleExpired}
@@ -237,6 +270,7 @@ export default function App() {
           datasetId={route.datasetId}
           datasetName={selectedDataset?.name}
           initialQuery={route.initialQuery}
+          onQueryChange={updateEventQuery}
           onExpired={handleExpired}
         />
       )}
@@ -248,6 +282,36 @@ export default function App() {
           eventId={route.eventId}
           returnQuery={route.returnQuery}
           datasetName={selectedDataset?.name}
+          onExpired={handleExpired}
+        />
+      )}
+
+      {signedIn && route.kind === "sessions" && (
+        <Sessions
+          key={`sessions:${route.datasetId}`}
+          datasetId={route.datasetId}
+          datasetName={selectedDataset?.name}
+          initialQuery={route.initialQuery}
+          onExpired={handleExpired}
+        />
+      )}
+
+      {signedIn && route.kind === "findings" && (
+        <Findings
+          key={`findings:${route.datasetId}`}
+          datasetId={route.datasetId}
+          datasetName={selectedDataset?.name}
+          initialQuery={route.initialQuery}
+          onExpired={handleExpired}
+        />
+      )}
+
+      {signedIn && route.kind === "reports" && (
+        <Reports
+          key={`reports:${route.datasetId}`}
+          datasetId={route.datasetId}
+          datasetName={selectedDataset?.name}
+          initialQuery={route.initialQuery}
           onExpired={handleExpired}
         />
       )}

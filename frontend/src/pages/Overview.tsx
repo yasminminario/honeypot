@@ -15,6 +15,7 @@ export function barPercent(value: number, max: number): number {
 export type OverviewViewProps = {
   datasetId: string;
   datasetName?: string;
+  initialQuery?: string;
   summary?: DatasetSummary;
   loading: boolean;
   error: string;
@@ -24,6 +25,7 @@ export type OverviewViewProps = {
 export function OverviewView({
   datasetId,
   datasetName,
+  initialQuery = "",
   summary,
   loading,
   error,
@@ -31,6 +33,12 @@ export function OverviewView({
 }: OverviewViewProps) {
   const encodedId = encodeURIComponent(datasetId);
   const eventsHref = `#/datasets/${encodedId}/events`;
+  function drillDown(field: "source_ip" | "username", value: string) {
+    const query = new URLSearchParams(initialQuery);
+    query.delete("page");
+    query.set(field, value);
+    return `${eventsHref}?${query}`;
+  }
   const headingLabel = datasetName ? `Overview — ${datasetName}` : "Dataset overview";
 
   if (loading) {
@@ -80,7 +88,7 @@ export function OverviewView({
             Dataset ID: <code>{datasetId}</code> · All dates shown in UTC.
           </p>
         </div>
-        <a className="button-link" href={eventsHref}>
+        <a className="button-link" href={`${eventsHref}${initialQuery ? `?${initialQuery}` : ""}`}>
           Browse events
         </a>
       </div>
@@ -164,7 +172,7 @@ export function OverviewView({
                   return (
                     <tr key={entry.source_ip}>
                       <td>
-                        <a href={`${eventsHref}?source_ip=${encodeURIComponent(entry.source_ip)}`}>
+                        <a href={drillDown("source_ip", entry.source_ip)}>
                           {entry.source_ip}
                         </a>
                       </td>
@@ -201,7 +209,7 @@ export function OverviewView({
                   return (
                     <tr key={entry.username}>
                       <td>
-                        <a href={`${eventsHref}?username=${encodeURIComponent(entry.username)}`}>
+                        <a href={drillDown("username", entry.username)}>
                           {entry.username}
                         </a>
                       </td>
@@ -226,10 +234,12 @@ export function OverviewView({
 export function Overview({
   datasetId,
   datasetName,
+  initialQuery,
   onExpired,
 }: {
   datasetId: string;
   datasetName?: string;
+  initialQuery?: string;
   onExpired: () => void;
 }) {
   const [summary, setSummary] = useState<DatasetSummary>();
@@ -275,6 +285,7 @@ export function Overview({
     <OverviewView
       datasetId={datasetId}
       datasetName={datasetName}
+      initialQuery={initialQuery}
       summary={summary}
       loading={loading}
       error={error}
