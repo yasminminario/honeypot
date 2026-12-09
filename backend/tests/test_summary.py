@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 import pytest
-from sqlalchemy import delete
+from sqlalchemy import delete, event
 from sqlalchemy.orm import Session
 
 from backend.app.db import engine
@@ -173,4 +173,62 @@ def test_summary_returns_explicit_empty_values_and_missing_dataset_404(client):
         assert client.get(f"{ROOT}/datasets/{uuid4()}/summary").status_code == 404
     finally:
         with engine().begin() as connection:
+            connection.execute(delete(Dataset).where(Dataset.id == dataset_id))
+
+
+def test_summary_uses_one_snapshot_during_ingestion(client):
+    dataset_id = uuid4()
+    database_engine = engine()
+    inserted = False
+
+    def insert_after_counts(_connection, _cursor, statement, *_):
+        nonlocal inserted
+        if inserted or "AS session_count" not in statement:
+            return
+        with Session(database_engine) as db:
+            db.add(create_event(
+                dataset_id, "new-session", datetime(2026, 1, 2, tzinfo=timezone.utc),
+                username="alice", source_ip="192.0.2.10", simulated_success=False,
+            ))
+            db.commit()
+        inserted = True
+
+    try:
+        with database_engine.begin() as connection:
+            connection.execute(Dataset.__table__.insert(), {
+                "id": dataset_id, "name": "Snapshot fixture", "source_type": "simulated",
+            })
+
+        path = f"{ROOT}/datasets/{dataset_id}/summary"
+        event.listen(database_engine, "after_cursor_execute", insert_after_counts)
+        try:
+            response = client.get(path)
+        finally:
+            event.remove(database_engine, "after_cursor_execute", insert_after_counts)
+
+        assert inserted
+        assert response.status_code == 200
+        assert response.json() == {
+            "event_count": 0,
+            "session_count": 0,
+            "failed_login_count": 0,
+            "successful_login_count": 0,
+            "daily_activity": [],
+            "top_usernames": [],
+            "top_source_ips": [],
+        }
+
+        response = client.get(path)
+        assert response.status_code == 200
+        assert response.json() == {
+            "event_count": 1,
+            "session_count": 1,
+            "failed_login_count": 1,
+            "successful_login_count": 0,
+            "daily_activity": [{"date": "2026-01-02", "event_count": 1}],
+            "top_usernames": [{"username": "alice", "event_count": 1}],
+            "top_source_ips": [{"source_ip": "192.0.2.10", "event_count": 1}],
+        }
+    finally:
+        with database_engine.begin() as connection:
             connection.execute(delete(Dataset).where(Dataset.id == dataset_id))

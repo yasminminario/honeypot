@@ -40,6 +40,8 @@ class DatasetSummary(BaseModel):
 
 @router.get("/{dataset_id}/summary", response_model=DatasetSummary)
 def summary(dataset_id: UUID, db: Session = Depends(database)):
+    # Keep every aggregate on the same snapshot while the collector writes events.
+    db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
     if db.get(Dataset, dataset_id) is None:
         raise HTTPException(404, "Dataset not found")
 
