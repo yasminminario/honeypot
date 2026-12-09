@@ -117,7 +117,7 @@ export function buildEventsQuery(params: EventQueryParams = {}): string {
   const to = params.to?.trim();
   const eventType = params.event_type?.trim();
   const sourceIp = params.source_ip?.trim();
-  const username = params.username?.trim();
+  const username = params.username;
 
   if (from) search.set("from", from);
   if (to) search.set("to", to);

@@ -159,15 +159,17 @@ describe("Overview helpers and view", () => {
       datasetId: "ds-1",
       initialQuery: "source_ip=192.0.2.1",
     });
-    expect(parseRoute("#/datasets/ds-1/events/evt-9")).toEqual({
+    expect(parseRoute("#/datasets/ds-1/events/evt-9?username=student+&page=2")).toEqual({
       kind: "event-detail",
       datasetId: "ds-1",
       eventId: "evt-9",
+      returnQuery: "username=student+&page=2",
     });
     expect(parseRoute("#/datasets/ds-1/evt-9")).toEqual({
       kind: "event-detail",
       datasetId: "ds-1",
       eventId: "evt-9",
+      returnQuery: "",
     });
     expect(parseRoute("#/unknown")).toEqual({ kind: "not-found" });
   });

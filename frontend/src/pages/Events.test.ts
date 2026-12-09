@@ -41,7 +41,7 @@ describe("UTC timestamp normalization and formatting", () => {
       value: "2026-01-01T00:00:00Z",
     });
     expect(normalizeUtcFilterTimestamp("2026-01-01", "to")).toEqual({
-      value: "2026-01-01T23:59:59Z",
+      value: "2026-01-01T23:59:59.999999Z",
     });
     expect(normalizeUtcFilterTimestamp("2026-01-01T10:30", "from")).toEqual({
       value: "2026-01-01T10:30:00Z",
@@ -87,6 +87,12 @@ describe("Filter query construction and pagination boundaries", () => {
     expect(buildEventsQuery(validated.params)).toBe(
       "from=2026-01-01T10%3A00%3A00Z&to=2026-01-01T12%3A00%3A00Z&event_type=cowrie.login.failed&source_ip=192.0.2.10&username=student&simulated_success=false&page=2&page_size=50&order=asc",
     );
+  });
+
+  test("preserves whitespace in the exact username filter", () => {
+    const initial = parseInitialFilters("username=+student+");
+    const { params } = validateAndBuildQueryParams(initial.draft, initial.page);
+    expect(new URLSearchParams(buildEventsQuery(params)).get("username")).toBe(" student ");
   });
 
   test("calls /api/v1/datasets/{id}/events with exact filters", async () => {
@@ -153,7 +159,7 @@ describe("EventsView and EventDetailView rendering", () => {
         datasetId: "ds-1",
         datasetName: "SSH Authentication Lab",
         draft: DEFAULT_FILTER_DRAFT,
-        appliedDraft: DEFAULT_FILTER_DRAFT,
+        appliedDraft: { ...DEFAULT_FILTER_DRAFT, username: "student " },
         pageData,
         currentPage: 1,
         loading: false,
@@ -169,7 +175,7 @@ describe("EventsView and EventDetailView rendering", () => {
 
     expect(html).toContain("Events — SSH Authentication Lab");
     expect(html).toContain("2026-01-01 00:00:05 UTC");
-    expect(html).toContain('href="#/datasets/ds-1/events/evt-1"');
+    expect(html).toContain('href="#/datasets/ds-1/events/evt-1?username=student+&amp;page=1&amp;page_size=25&amp;order=desc"');
     expect(html).toContain("Showing 1–1 of 1 events (Page 1 of 1)");
     // On a single-page result, First, Previous, Next, and Last must all be disabled.
     const disabledButtons = html.match(/<button[^>]*disabled=""[^>]*>/g) ?? [];
@@ -200,17 +206,18 @@ describe("EventsView and EventDetailView rendering", () => {
     expect(html).toContain("0 matching events");
   });
 
-  test("renders EventDetailView with UTC timestamp and dataset-scoped back link", () => {
+  test("renders EventDetailView with UTC timestamp and restores the filtered page", () => {
     const html = renderToStaticMarkup(
       createElement(EventDetailView, {
         event: sampleEvent,
         datasetId: "ds-1",
         datasetName: "SSH Authentication Lab",
+        returnQuery: "username=student+&page=2&page_size=10&order=asc",
       }),
     );
 
     expect(html).toContain("2026-01-01 00:00:05 UTC");
-    expect(html).toContain('href="#/datasets/ds-1/events"');
+    expect(html).toContain('href="#/datasets/ds-1/events?username=student+&amp;page=2&amp;page_size=10&amp;order=asc"');
     expect(html).toContain("synthetic-00");
     expect(html).toContain("Failed");
   });

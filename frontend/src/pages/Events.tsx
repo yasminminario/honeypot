@@ -1,6 +1,7 @@
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import {
   ApiError,
+  buildEventsQuery,
   type EventOrder,
   type EventPage,
   type EventQueryParams,
@@ -63,7 +64,7 @@ export function normalizeUtcFilterTimestamp(
     if (!isValidIsoCalendarDate(trimmed)) {
       return { error: `${label} is not a valid calendar date.` };
     }
-    const suffix = boundary === "from" ? "T00:00:00Z" : "T23:59:59Z";
+    const suffix = boundary === "from" ? "T00:00:00Z" : "T23:59:59.999999Z";
     return { value: `${trimmed}${suffix}` };
   }
 
@@ -107,7 +108,7 @@ export function validateAndBuildQueryParams(
   }
 
   const eventType = draft.event_type.trim();
-  const username = draft.username.trim();
+  const username = draft.username;
   const simulatedSuccess =
     draft.simulated_success === "true"
       ? true
@@ -167,7 +168,7 @@ export function hasActiveFilters(draft: FilterDraft): boolean {
       draft.to.trim() ||
       draft.event_type.trim() ||
       draft.source_ip.trim() ||
-      draft.username.trim() ||
+      draft.username ||
       draft.simulated_success !== "",
   );
 }
@@ -223,6 +224,8 @@ export function EventsView({
   const startRow = total === 0 ? 0 : (effectivePage - 1) * pageSize + 1;
   const endRow = total === 0 ? 0 : Math.min(total, startRow + items.length - 1);
   const filtersApplied = hasActiveFilters(appliedDraft);
+  const returnQuery = buildEventsQuery(validateAndBuildQueryParams(appliedDraft, currentPage).params);
+  const detailQuery = returnQuery ? `?${returnQuery}` : "";
 
   return (
     <section aria-labelledby="events-heading">
@@ -458,7 +461,7 @@ export function EventsView({
                       <td>{outcome(event.simulated_success)}</td>
                       <td>
                         <a
-                          href={`#/datasets/${encodedId}/events/${encodeURIComponent(event.id)}`}
+                          href={`#/datasets/${encodedId}/events/${encodeURIComponent(event.id)}${detailQuery}`}
                         >
                           Inspect
                         </a>
@@ -639,12 +642,15 @@ export function EventDetailView({
   event,
   datasetId,
   datasetName,
+  returnQuery,
 }: {
   event: LabEvent;
   datasetId: string;
   datasetName?: string;
+  returnQuery?: string;
 }) {
   const encodedId = encodeURIComponent(datasetId);
+  const eventsHref = `#/datasets/${encodedId}/events${returnQuery ? `?${returnQuery}` : ""}`;
   return (
     <section aria-labelledby="event-detail-heading">
       <div className="section-header">
@@ -656,7 +662,7 @@ export function EventDetailView({
             </p>
           )}
         </div>
-        <a className="button-link" href={`#/datasets/${encodedId}/events`}>
+        <a className="button-link" href={eventsHref}>
           Back to events
         </a>
       </div>
@@ -686,11 +692,13 @@ export function EventDetail({
   datasetId,
   eventId,
   datasetName,
+  returnQuery,
   onExpired,
 }: {
   datasetId: string;
   eventId: string;
   datasetName?: string;
+  returnQuery?: string;
   onExpired: () => void;
 }) {
   const [event, setEvent] = useState<LabEvent>();
@@ -746,7 +754,7 @@ export function EventDetail({
       <section aria-labelledby="event-detail-heading">
         <h2 id="event-detail-heading">Event detail</h2>
         <p>
-          <a href={`#/datasets/${encodeURIComponent(datasetId)}/events`}>Back to events</a>
+          <a href={`#/datasets/${encodeURIComponent(datasetId)}/events${returnQuery ? `?${returnQuery}` : ""}`}>Back to events</a>
         </p>
         <div className="alert" role="alert">
           <p>{error || "Event not found."}</p>
@@ -760,5 +768,5 @@ export function EventDetail({
     );
   }
 
-  return <EventDetailView event={event} datasetId={datasetId} datasetName={datasetName} />;
+  return <EventDetailView event={event} datasetId={datasetId} datasetName={datasetName} returnQuery={returnQuery} />;
 }

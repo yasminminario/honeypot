@@ -9,7 +9,7 @@ export type AppRoute =
   | { kind: "datasets" }
   | { kind: "overview"; datasetId: string }
   | { kind: "events"; datasetId: string; initialQuery: string }
-  | { kind: "event-detail"; datasetId: string; eventId: string }
+  | { kind: "event-detail"; datasetId: string; eventId: string; returnQuery: string }
   | { kind: "not-found" };
 
 const RESERVED_SUBVIEWS = new Set(["overview", "events", "sessions", "findings", "reports"]);
@@ -42,10 +42,10 @@ export function parseRoute(hash: string): AppRoute {
       return { kind: "events", datasetId, initialQuery: query };
     }
     if (parts.length === 4 && parts[2] === "events" && parts[3]) {
-      return { kind: "event-detail", datasetId, eventId: parts[3] };
+      return { kind: "event-detail", datasetId, eventId: parts[3], returnQuery: query };
     }
     if (parts.length === 3 && parts[2] && !RESERVED_SUBVIEWS.has(parts[2])) {
-      return { kind: "event-detail", datasetId, eventId: parts[2] };
+      return { kind: "event-detail", datasetId, eventId: parts[2], returnQuery: query };
     }
   }
 
@@ -246,6 +246,7 @@ export default function App() {
           key={`detail:${route.datasetId}:${route.eventId}`}
           datasetId={route.datasetId}
           eventId={route.eventId}
+          returnQuery={route.returnQuery}
           datasetName={selectedDataset?.name}
           onExpired={handleExpired}
         />
