@@ -5,12 +5,12 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from .api import auth, datasets, events
+from .api import auth, datasets, events, summary
 from .db import database
 
 app = FastAPI(title="CyberBee")
 prefix = "/api/v1"
-for module in (auth, datasets, events):
+for module in (auth, datasets, events, summary):
     app.include_router(module.router, prefix=prefix)
 
 
