@@ -85,3 +85,28 @@ class FindingsResponse(BaseModel):
     items: list[FindingResponse]
     total: int
     summary: FindingsSummary
+
+
+class SessionSummary(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    dataset_id: UUID
+    session_key: str
+    started_at: datetime
+    ended_at: datetime
+    source_ip: IPv4Address | IPv6Address | None
+    event_count: int
+    failed_login_count: int
+    successful_login_count: int
+
+
+class SessionPage(BaseModel):
+    items: list[SessionSummary]
+    page: int
+    page_size: int
+    total: int
+    total_pages: int
+
+
+class SessionDetailResponse(SessionSummary):
+    events: list[EventResponse]
