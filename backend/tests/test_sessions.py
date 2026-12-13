@@ -7,7 +7,8 @@ import pytest
 from sqlalchemy import delete
 
 from backend.app.auth import signer
-from backend.app.config import COOKIE, LAB_DATASET_ID
+from backend.app.config import COOKIE
+from backend.app.dataset_sources import SYNTHETIC_DATASET_ID
 from backend.app.db import engine
 from backend.app.main import app
 from backend.app.models import Dataset, Event
@@ -371,13 +372,13 @@ def test_session_detail_opens_listed_key_containing_slash(client, session_datase
 
 
 def test_sessions_run_on_seeded_lab_dataset(client):
-    list_resp = client.get(f"{ROOT}/{LAB_DATASET_ID}/sessions")
+    list_resp = client.get(f"{ROOT}/{SYNTHETIC_DATASET_ID}/sessions")
     assert list_resp.status_code == 200, list_resp.text
     payload = list_resp.json()
     assert payload["total"] == 15
     assert sum(item["event_count"] for item in payload["items"]) == 120
 
-    detail_resp = client.get(f"{ROOT}/{LAB_DATASET_ID}/sessions/synthetic-00")
+    detail_resp = client.get(f"{ROOT}/{SYNTHETIC_DATASET_ID}/sessions/synthetic-00")
     assert detail_resp.status_code == 200, detail_resp.text
     detail = detail_resp.json()
     assert detail["session_key"] == "synthetic-00"

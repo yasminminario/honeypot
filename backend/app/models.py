@@ -13,7 +13,10 @@ class Base(DeclarativeBase):
 class Dataset(Base):
     __tablename__ = "datasets"
     __table_args__ = (
-        CheckConstraint("source_type IN ('simulated', 'imported')", name="ck_dataset_source"),
+        CheckConstraint(
+            "source_type IN ('simulated', 'imported', 'synthetic', 'cowrie', 'legacy')",
+            name="ck_dataset_source",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
