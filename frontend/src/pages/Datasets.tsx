@@ -3,9 +3,6 @@ import type { Dataset } from "../api/client";
 const sourceLabels: Readonly<Record<string, string>> = {
   synthetic: "Synthetic demo",
   cowrie: "Isolated Cowrie capture",
-  legacy: "Legacy mixed data",
-  simulated: "Simulated",
-  imported: "Imported",
 };
 
 export type DatasetsProps = {

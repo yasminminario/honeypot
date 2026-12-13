@@ -5,7 +5,6 @@ from sqlalchemy.dialects.postgresql import insert
 
 from .models import Dataset
 
-LEGACY_DATASET_ID = UUID("a039522a-98d9-4ad3-98ca-17c8fc523c82")
 SYNTHETIC_DATASET_ID = UUID("5d5c596f-e689-47c6-961a-c23471f7da41")
 COWRIE_DATASET_ID = UUID("cf74725d-43e0-448a-8d0e-f06a0dbfa5c9")
 

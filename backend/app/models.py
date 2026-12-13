@@ -14,7 +14,7 @@ class Dataset(Base):
     __tablename__ = "datasets"
     __table_args__ = (
         CheckConstraint(
-            "source_type IN ('simulated', 'imported', 'synthetic', 'cowrie', 'legacy')",
+            "source_type IN ('synthetic', 'cowrie')",
             name="ck_dataset_source",
         ),
     )

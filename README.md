@@ -41,7 +41,7 @@ docker compose stop collector
 docker compose up -d --build --wait --wait-timeout 120
 ```
 
-The old **SSH Authentication Lab** retains its dataset ID and is labeled **Legacy mixed data**. The seed moves only rows whose UUID and fingerprint match the original deterministic fixture identifiers. Their event IDs are preserved. Update old bookmarks for those events to use the **Synthetic Demo Data** dataset ID. All other historical events stay in the legacy dataset. Replaying a captured event already present there with the same fingerprint leaves that row in place. Keep ambiguous history in the legacy dataset unless the team can verify its source independently.
+Supported dataset sources are `synthetic` and `cowrie`. If the migration reports an unsupported source, stop and review the existing datasets before retrying. The migration leaves those datasets and their events intact.
 
 ```powershell
 docker compose run --rm migrate

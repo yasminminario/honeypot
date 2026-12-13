@@ -149,9 +149,9 @@ def session_datasets():
             db.execute(
                 Dataset.__table__.insert(),
                 [
-                    {"id": main_id, "name": "Sessions Main", "source_type": "simulated"},
-                    {"id": other_id, "name": "Sessions Other", "source_type": "simulated"},
-                    {"id": empty_id, "name": "Sessions Empty", "source_type": "simulated"},
+                    {"id": main_id, "name": "Sessions Main", "source_type": "synthetic"},
+                    {"id": other_id, "name": "Sessions Other", "source_type": "synthetic"},
+                    {"id": empty_id, "name": "Sessions Empty", "source_type": "synthetic"},
                 ],
             )
             db.execute(Event.__table__.insert(), rows)
