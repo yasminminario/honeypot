@@ -36,7 +36,7 @@ def datasets():
     try:
         with engine().begin() as db:
             db.execute(Dataset.__table__.insert(), [
-                {"id": dataset_id, "name": label, "source_type": "simulated"}
+                {"id": dataset_id, "name": label, "source_type": "synthetic"}
                 for dataset_id, label in zip(dataset_ids, ["Filters", "Overlap", "Empty"])
             ])
             db.execute(Event.__table__.insert(), [

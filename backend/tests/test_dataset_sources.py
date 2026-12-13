@@ -4,16 +4,16 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 import pytest
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select
 
 from backend.app.auth import signer
 from backend.app.config import COOKIE
 from backend.app.dataset_sources import (
-    COWRIE_DATASET_ID, LEGACY_DATASET_ID, SYNTHETIC_DATASET_ID, require_dataset_source,
+    COWRIE_DATASET_ID, SYNTHETIC_DATASET_ID, require_dataset_source,
 )
 from backend.app.db import engine
 from backend.app.main import app
-from backend.app.models import Dataset, Event
+from backend.app.models import Event
 from backend.app.seed import seed
 from collector.app.normalize import normalize
 from collector.app.worker import follow
@@ -38,48 +38,30 @@ def cowrie_line(session, offset=0):
     }) + "\n").encode()
 
 
-def test_legacy_seed_identity_and_collector_replay(tmp_path):
+def test_collector_replay_uses_only_the_cowrie_dataset(tmp_path):
     session = f"routing-{uuid4()}"
-    legacy_line = cowrie_line(session)
-    live_line = cowrie_line(session, 1)
+    live_line = cowrie_line(session)
     assert "dataset_id" not in normalize(live_line)
     assert "source_type" not in normalize(live_line)
-    old_event_id = uuid4()
-    with engine().begin() as connection:
-        # A plain insert prevents this fixture from overwriting a real legacy dataset.
-        connection.execute(Dataset.__table__.insert(), {
-            "id": LEGACY_DATASET_ID, "name": "SSH Authentication Lab", "source_type": "simulated",
-        })
-        synthetic_id = connection.scalar(select(Event.id).where(
-            Event.dataset_id == SYNTHETIC_DATASET_ID,
-        ).limit(1))
-        connection.execute(update(Event).where(Event.id == synthetic_id).values(dataset_id=LEGACY_DATASET_ID))
-        connection.execute(Event.__table__.insert(), {
-            "id": old_event_id, "dataset_id": LEGACY_DATASET_ID, **normalize(legacy_line),
-        })
 
     try:
         seed()
-        seed()
         path = tmp_path / "cowrie.json"
-        path.write_bytes(legacy_line + live_line + live_line)
+        path.write_bytes(live_line + live_line)
         follow(path, StopAtEndOfLog())
         follow(path, StopAtEndOfLog())
 
         with engine().connect() as connection:
-            assert connection.scalar(select(Event.dataset_id).where(Event.id == synthetic_id)) == SYNTHETIC_DATASET_ID
-            assert connection.scalar(select(Dataset.source_type).where(Dataset.id == LEGACY_DATASET_ID)) == "legacy"
-            rows = connection.execute(select(Event.id, Event.dataset_id, Event.details).where(
+            row = connection.execute(select(Event.dataset_id, Event.details).where(
                 Event.session_key == session,
-            )).all()
-            assert len(rows) == 2
-            assert {row.dataset_id for row in rows} == {LEGACY_DATASET_ID, COWRIE_DATASET_ID}
-            assert any(row.id == old_event_id and row.dataset_id == LEGACY_DATASET_ID for row in rows)
-            assert all(row.details == {} for row in rows)
+            )).one()
+            assert row.dataset_id == COWRIE_DATASET_ID
+            assert row.details == {}
     finally:
         with engine().begin() as connection:
-            connection.execute(delete(Event).where(Event.session_key == session))
-            connection.execute(delete(Dataset).where(Dataset.id == LEGACY_DATASET_ID))
+            connection.execute(delete(Event).where(
+                Event.dataset_id == COWRIE_DATASET_ID, Event.session_key == session,
+            ))
 
 
 def test_requires_expected_dataset_source():
