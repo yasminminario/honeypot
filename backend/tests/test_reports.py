@@ -1,4 +1,4 @@
-﻿import csv
+import csv
 from io import StringIO
 from datetime import datetime, timezone, timedelta
 from types import SimpleNamespace
@@ -9,7 +9,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy import delete
 
 from backend.app.auth import signer
-from backend.app.config import COOKIE, LAB_DATASET_ID
+from backend.app.config import COOKIE
+from backend.app.dataset_sources import SYNTHETIC_DATASET_ID
 from backend.app.db import engine
 from backend.app.main import app
 from backend.app.models import Dataset, Event
@@ -206,7 +207,7 @@ def test_export_requires_authentication(client, format):
     client.cookies.clear()
 
     response = client.get(
-        f"{ROOT}/{LAB_DATASET_ID}/export",
+        f"{ROOT}/{SYNTHETIC_DATASET_ID}/export",
         params={"format": format},
     )
 
@@ -225,7 +226,7 @@ def test_export_dataset_not_found(client, format):
 
 def test_export_invalid_format(client):
     response = client.get(
-        f"{ROOT}/{LAB_DATASET_ID}/export",
+        f"{ROOT}/{SYNTHETIC_DATASET_ID}/export",
         params={"format": "xlsx"},
     )
 
@@ -234,7 +235,7 @@ def test_export_invalid_format(client):
 
 def test_export_invalid_date_range(client):
     response = client.get(
-        f"{ROOT}/{LAB_DATASET_ID}/export",
+        f"{ROOT}/{SYNTHETIC_DATASET_ID}/export",
         params={
             "format": "csv",
             "from": "2026-02-01T12:00:00Z",
@@ -254,14 +255,14 @@ def test_export_invalid_date_range(client):
 )
 def test_export_download_headers(client, format, media_type):
     response = client.get(
-        f"{ROOT}/{LAB_DATASET_ID}/export",
+        f"{ROOT}/{SYNTHETIC_DATASET_ID}/export",
         params={"format": format},
     )
 
     assert response.status_code == 200
     assert response.headers["content-type"].startswith(media_type)
     assert response.headers["content-disposition"] == (
-        f'attachment; filename="cyberbee-{LAB_DATASET_ID}.{format}"'
+        f'attachment; filename="cyberbee-{SYNTHETIC_DATASET_ID}.{format}"'
     )
     assert response.headers["cache-control"] == "no-store"
     assert len(response.content) > 0

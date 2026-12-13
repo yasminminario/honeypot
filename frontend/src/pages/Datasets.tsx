@@ -1,5 +1,13 @@
 import type { Dataset } from "../api/client";
 
+const sourceLabels: Readonly<Record<string, string>> = {
+  synthetic: "Synthetic demo",
+  cowrie: "Isolated Cowrie capture",
+  legacy: "Legacy mixed data",
+  simulated: "Simulated",
+  imported: "Imported",
+};
+
 export type DatasetsProps = {
   datasets: Dataset[];
   loading?: boolean;
@@ -50,6 +58,7 @@ export function Datasets({
               <tr>
                 <th scope="col">Name</th>
                 <th scope="col">Source</th>
+                <th scope="col">Description</th>
                 <th scope="col">Dataset ID</th>
                 <th scope="col">Views</th>
               </tr>
@@ -62,7 +71,8 @@ export function Datasets({
                     <td>
                       <a href={`#/datasets/${encodedId}/overview`}>{dataset.name}</a>
                     </td>
-                    <td>{dataset.source_type ?? "—"}</td>
+                    <td>{dataset.source_type ? sourceLabels[dataset.source_type] ?? dataset.source_type : "—"}</td>
+                    <td>{dataset.description ?? "—"}</td>
                     <td>
                       <code>{dataset.id}</code>
                     </td>

@@ -18,7 +18,7 @@ docker compose config --quiet
 docker compose up -d --build --wait --wait-timeout 120
 ```
 
-Setup prompts for a local operator password and writes the generated settings to the ignored `.env` file. Use the username `operator` and the password you entered at [the dashboard](http://localhost:5173). Open [FastAPI's interactive docs](http://localhost:8000/docs) for the API. The migration service runs Alembic and loads the 120-event **SSH Authentication Lab** dataset automatically.
+Setup prompts for a local operator password and writes the generated settings to the ignored `.env` file. Use the username `operator` and the password you entered at [the dashboard](http://localhost:5173). Open [FastAPI's interactive docs](http://localhost:8000/docs) for the API. The migration service runs Alembic, loads 120 generated events into **Synthetic Demo Data**, and initializes **Cowrie Captured Events** for the isolated SSH lab.
 
 ### Verify an SSH authentication event
 
@@ -28,11 +28,20 @@ Use the isolated Compose client with the committed synthetic lab credentials onl
 docker compose run --rm --build ssh-client
 ```
 
-At the password prompt, enter `synthetic-lab-only` for a simulated success, or `synthetic-incorrect` for a failure. After a successful login, press Ctrl+C to close the connection. Wait a few seconds, then refresh **SSH Authentication Lab** and look for the recent `cowrie.login.success` or `cowrie.login.failed` row for `cyberbee-lab`.
+At the password prompt, enter `synthetic-lab-only` for a simulated success, or `synthetic-incorrect` for a failure. After a successful login, press Ctrl+C to close the connection. Wait a few seconds, then open **Cowrie Captured Events** and look for the recent `cowrie.login.success` or `cowrie.login.failed` row for `cyberbee-lab`.
 
 The frontend and API are published on IPv4 loopback. PostgreSQL and Cowrie have no host port mappings. Cowrie and the test client share an internal network, and the collector reads the Cowrie JSON file from a read-only mount. The application stores allowlisted telemetry fields. Source logs can contain the synthetic passwords and stay in the local Docker volume.
 
 ### Migrations, seed, and tests
+
+When upgrading an existing lab to source-based routing, keep its `.env` and PostgreSQL volume. Stop the old collector and let Compose run the migration and seed before starting ingestion again.
+
+```powershell
+docker compose stop collector
+docker compose up -d --build --wait --wait-timeout 120
+```
+
+The old **SSH Authentication Lab** retains its dataset ID and is labeled **Legacy mixed data**. The seed moves only rows whose UUID and fingerprint match the original deterministic fixture identifiers. Their event IDs are preserved. Update old bookmarks for those events to use the **Synthetic Demo Data** dataset ID. All other historical events stay in the legacy dataset. Replaying a captured event already present there with the same fingerprint leaves that row in place. Keep ambiguous history in the legacy dataset unless the team can verify its source independently.
 
 ```powershell
 docker compose run --rm migrate

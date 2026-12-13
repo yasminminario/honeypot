@@ -7,7 +7,7 @@ from sqlalchemy import delete, func, inspect, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from backend.app.config import LAB_DATASET_ID
+from backend.app.dataset_sources import COWRIE_DATASET_ID, SYNTHETIC_DATASET_ID
 from backend.app.db import engine
 from backend.app.main import app
 from backend.app.models import Dataset, Event
@@ -57,7 +57,7 @@ def test_schema_and_idempotent_seed():
     assert set(inspect(engine()).get_table_names()) == {"alembic_version", "datasets", "events"}
     with Session(engine()) as db:
         statement = select(func.count()).select_from(Event).where(
-            Event.dataset_id == LAB_DATASET_ID, Event.session_key.like("synthetic-%"),
+            Event.dataset_id == SYNTHETIC_DATASET_ID, Event.session_key.like("synthetic-%"),
         )
         assert db.scalar(statement) == 120
         seed()
@@ -91,13 +91,15 @@ def test_ingestion_deduplicates_and_api_scopes_events(client):
             db.commit()
 
         assert login(client).status_code == 200
-        assert any(row["id"] == str(LAB_DATASET_ID) for row in client.get(f"{ROOT}/datasets").json())
-        base = f"{ROOT}/datasets/{LAB_DATASET_ID}/events"
-        response = client.get(base, params={"limit": 4})
+        assert any(row["id"] == str(COWRIE_DATASET_ID) for row in client.get(f"{ROOT}/datasets").json())
+        base = f"{ROOT}/datasets/{COWRIE_DATASET_ID}/events"
+        response = client.get(base, params={"limit": 4, "username": "student"})
+        assert response.status_code == 400
+        response = client.get(base, params={"page_size": 4, "username": "student"})
         assert response.status_code == 200
-        rows = response.json()
-        assert len(rows) == 4
-        assert all(row["dataset_id"] == str(LAB_DATASET_ID) for row in rows)
+        rows = response.json()["items"]
+        assert len(rows) == 1
+        assert all(row["dataset_id"] == str(COWRIE_DATASET_ID) for row in rows)
         assert [row["occurred_at"] for row in rows] == sorted(
             (row["occurred_at"] for row in rows), reverse=True,
         )
@@ -109,6 +111,6 @@ def test_ingestion_deduplicates_and_api_scopes_events(client):
         assert client.get(f"{base}/{isolated_event_id}").status_code == 404
     finally:
         with engine().begin() as connection:
-            connection.execute(delete(Event).where(Event.dataset_id == LAB_DATASET_ID, Event.session_key == session_key))
+            connection.execute(delete(Event).where(Event.dataset_id == COWRIE_DATASET_ID, Event.session_key == session_key))
             connection.execute(delete(Dataset).where(Dataset.id == other_dataset))
             assert connection.scalar(select(func.count()).select_from(Event).where(Event.dataset_id == other_dataset)) == 0

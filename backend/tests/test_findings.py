@@ -7,7 +7,8 @@ import pytest
 from sqlalchemy import delete
 
 from backend.app.auth import signer
-from backend.app.config import COOKIE, LAB_DATASET_ID
+from backend.app.config import COOKIE
+from backend.app.dataset_sources import SYNTHETIC_DATASET_ID
 from backend.app.db import engine
 from backend.app.main import app
 from backend.app.models import Dataset, Event
@@ -511,10 +512,10 @@ def test_api_findings_respects_filters_and_rejects_bad_params(client, db_dataset
 
 
 def test_api_findings_runs_on_seeded_lab_dataset(client):
-    resp = client.get(f"{ROOT}/{LAB_DATASET_ID}/findings")
+    resp = client.get(f"{ROOT}/{SYNTHETIC_DATASET_ID}/findings")
     assert resp.status_code == 200, resp.text
     payload = resp.json()
-    assert payload["dataset_id"] == str(LAB_DATASET_ID)
+    assert payload["dataset_id"] == str(SYNTHETIC_DATASET_ID)
     assert payload["total"] > 0
     assert payload["summary"]["by_rule"]["F-01"] >= 1
     assert payload["summary"]["by_rule"]["F-02"] >= 1
