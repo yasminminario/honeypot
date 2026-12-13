@@ -12,6 +12,9 @@ describe("Findings", () => {
   test("rejects reversed date ranges", () => {
     expect(() => findingFilters("from=2026-02-01&to=2026-01-01")).toThrow();
   });
+  test("rejects invalid outcomes instead of broadening the finding query", () => {
+    expect(() => findingFilters("simulated_success=maybe")).toThrow("Invalid authentication outcome filter");
+  });
   test("requests the correct dataset and filtered findings", async () => {
     const mock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify(data)));
     expect(await getFindings("ds-1", "username=operator&page=3")).toEqual(data);

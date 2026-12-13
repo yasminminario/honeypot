@@ -40,6 +40,11 @@ export function outcome(value: boolean | null) {
   return value ? "Simulated success" : "Failed";
 }
 
+export function OutcomeBadge({ value }: { value: boolean | null }) {
+  const tone = value === null ? "neutral" : value ? "success" : "failure";
+  return <span className={`badge outcome-badge ${tone}`}>{value === null ? "No login outcome" : outcome(value)}</span>;
+}
+
 function isValidIsoCalendarDate(ymd: string): boolean {
   const [y, m, d] = ymd.split("-").map(Number);
   const parsed = new Date(Date.UTC(y, m - 1, d));
@@ -157,6 +162,18 @@ export function parseInitialFilters(queryString: string): { draft: FilterDraft; 
   };
 }
 
+export function investigationFilterQuery(initialQuery: string): string {
+  const outcome = new URLSearchParams(initialQuery).get("simulated_success");
+  if (outcome && outcome !== "true" && outcome !== "false") {
+    throw new Error("Invalid authentication outcome filter.");
+  }
+  const { draft } = parseInitialFilters(initialQuery);
+  const { params, error } = validateAndBuildQueryParams(draft, 1);
+  if (error || !params) throw new Error(error ?? "Invalid event filters.");
+  const { from, to, event_type, source_ip, username, simulated_success } = params;
+  return buildEventsQuery({ from, to, event_type, source_ip, username, simulated_success });
+}
+
 export function clampPage(targetPage: number, totalPages: number): number {
   if (totalPages <= 0) return 1;
   return Math.min(Math.max(1, Math.trunc(targetPage)), totalPages);
@@ -233,7 +250,7 @@ export function EventsView({
         <div>
           <h2 id="events-heading">{headingLabel}</h2>
           <p className="muted">
-            Dataset ID: <code>{datasetId}</code> · All timestamps are displayed and filtered in UTC.
+            Inspect individual events and narrow the timeline using UTC filters.
           </p>
         </div>
         <a className="button-link" href={overviewHref}>
@@ -241,9 +258,11 @@ export function EventsView({
         </a>
       </div>
 
+      <details className="filter-panel" open>
+        <summary>Event filters {filtersApplied && <span className="badge">Applied</span>}</summary>
       <form className="filter-form" onSubmit={onApply} aria-label="Event filters">
         <fieldset>
-          <legend>Filter events (UTC)</legend>
+          <legend className="visually-hidden">Filter events (UTC)</legend>
           <div className="filter-grid">
             <div className="field">
               <label htmlFor="filter-from">From (UTC)</label>
@@ -371,6 +390,7 @@ export function EventsView({
           </div>
         </fieldset>
       </form>
+      </details>
 
       {error && (
         <div className="alert" role="alert">
@@ -458,7 +478,7 @@ export function EventsView({
                       <td>{event.event_type}</td>
                       <td>{event.source_ip ?? "—"}</td>
                       <td>{event.username ?? "—"}</td>
-                      <td>{outcome(event.simulated_success)}</td>
+                      <td><OutcomeBadge value={event.simulated_success} /></td>
                       <td>
                         <a
                           href={`#/datasets/${encodedId}/events/${encodeURIComponent(event.id)}${detailQuery}`}
@@ -670,7 +690,7 @@ export function EventDetailView({
           <h2 id="event-detail-heading">Event detail</h2>
           {datasetName && (
             <p className="muted">
-              Dataset: {datasetName} (<code>{datasetId}</code>)
+              Dataset: {datasetName}
             </p>
           )}
         </div>
@@ -678,11 +698,7 @@ export function EventDetailView({
           Back to events
         </a>
       </div>
-      <dl className="detail-list">
-        <dt>Event ID</dt>
-        <dd>{event.id}</dd>
-        <dt>Dataset ID</dt>
-        <dd>{event.dataset_id}</dd>
+      <dl className="detail-list panel">
         <dt>Session</dt>
         <dd>{event.session_key}</dd>
         <dt>Timestamp (UTC)</dt>
@@ -694,8 +710,15 @@ export function EventDetailView({
         <dt>Username</dt>
         <dd>{event.username ?? "—"}</dd>
         <dt>Outcome</dt>
-        <dd>{outcome(event.simulated_success)}</dd>
+        <dd><OutcomeBadge value={event.simulated_success} /></dd>
       </dl>
+      <details className="dataset-details">
+        <summary>Event identifiers</summary>
+        <dl className="detail-list">
+          <dt>Event ID</dt><dd><code>{event.id}</code></dd>
+          <dt>Dataset ID</dt><dd><code>{event.dataset_id}</code></dd>
+        </dl>
+      </details>
     </section>
   );
 }

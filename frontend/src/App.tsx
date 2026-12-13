@@ -70,6 +70,7 @@ export function navigationQuery(route: AppRoute): string {
 export default function App() {
   const [hash, setHash] = useState(() => location.hash || "#/datasets");
   const [signedIn, setSignedIn] = useState<boolean>();
+  const [operatorName, setOperatorName] = useState("");
   const [authError, setAuthError] = useState("");
   const [datasets, setDatasets] = useState<Dataset[]>([]);
   const [datasetsLoading, setDatasetsLoading] = useState(false);
@@ -79,8 +80,8 @@ export default function App() {
   useEffect(() => {
     const updateHash = () => setHash(location.hash || "#/datasets");
     addEventListener("hashchange", updateHash);
-    api("/auth/me")
-      .then(() => setSignedIn(true))
+    api<{ username: string }>("/auth/me")
+      .then(({ username }) => { setOperatorName(username); setSignedIn(true); })
       .catch((failure) => {
         if (!(failure instanceof ApiError) || failure.status !== 401) {
           setAuthError("Could not check the session.");
@@ -126,6 +127,7 @@ export default function App() {
     try {
       await api("/auth/logout", { method: "POST", body: "" });
       setAuthError("");
+      location.hash = "/datasets";
       setSignedIn(false);
       setDatasets([]);
     } catch {
@@ -158,172 +160,183 @@ export default function App() {
     location.hash = datasetViewHref(nextDatasetId, targetView);
   }
 
+  const views = [
+    ["overview", "Overview", "◫"],
+    ["events", "Events", "≡"],
+    ["sessions", "Sessions", "⇄"],
+    ["findings", "Findings", "◇"],
+    ["reports", "Reports", "⇩"],
+  ] as const;
+  const currentView = route.kind === "event-detail" ? "events" : route.kind;
+  const currentLabel = route.kind === "event-detail"
+    ? "Event detail"
+    : views.find(([id]) => id === currentView)?.[1];
+  const datasetLabel = selectedDataset?.name ?? (datasetsLoading ? "Loading dataset…" : "Selected dataset");
+
+  if (!signedIn) {
+    return <main className="auth-shell">
+      <div className="auth-intro">
+        <Brand />
+        <h1>SSH investigation workspace</h1>
+        <p>Review authentication activity, trace findings to evidence, and export reports from the controlled CyberBee lab.</p>
+      </div>
+      <section className="auth-panel" aria-label="Operator sign-in">
+        {authError && <p className="alert" role="alert">{authError}</p>}
+        {signedIn === undefined
+          ? <p role="status">Checking your session…</p>
+          : <Login onLogin={(username) => {
+              setOperatorName(username);
+              setAuthError("");
+              setSignedIn(true);
+            }} />}
+      </section>
+    </main>;
+  }
+
   return (
-    <main className="app-shell">
-      <header className="topbar">
-        <div className="brand-row">
-          <h1>CyberBee</h1>
-          {signedIn && activeDatasetId && (
-            <div className="selected-dataset" aria-label="Selected dataset">
-              <span className="dataset-pill">
-                Dataset: <strong>{selectedDataset?.name ?? activeDatasetId}</strong>
-              </span>
-              {datasets.length > 0 && (
-                <label className="dataset-switcher">
-                  <span>Switch</span>
-                  <select
-                    aria-label="Switch dataset"
-                    value={datasets.some((d) => d.id === activeDatasetId) ? activeDatasetId : ""}
-                    onChange={(e) => switchDataset(e.target.value)}
-                  >
-                    {!datasets.some((d) => d.id === activeDatasetId) && (
-                      <option value="" disabled>
-                        {activeDatasetId}
-                      </option>
-                    )}
-                    {datasets.map((dataset) => (
-                      <option key={dataset.id} value={dataset.id}>
-                        {dataset.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-            </div>
-          )}
-        </div>
-
-        {signedIn && (
-          <nav className="primary-nav" aria-label="Primary navigation">
-            <a href="#/datasets" aria-current={route.kind === "datasets" ? "page" : undefined}>
-              Datasets
-            </a>
-            {activeDatasetId && (
-              <>
-                <a
-                  href={datasetViewHref(activeDatasetId, "overview", activeQuery)}
-                  aria-current={route.kind === "overview" ? "page" : undefined}
-                >
-                  Overview
-                </a>
-                <a
-                  href={datasetViewHref(activeDatasetId, "events", activeQuery)}
-                  aria-current={
-                    route.kind === "events" || route.kind === "event-detail" ? "page" : undefined
-                  }
-                >
-                  Events
-                </a>
-                {(["sessions", "findings", "reports"] as const).map((view) => (
-                  <a key={view} href={datasetViewHref(activeDatasetId, view, activeQuery)}
-                    aria-current={route.kind === view ? "page" : undefined}>
-                    {view[0].toUpperCase() + view.slice(1)}
-                  </a>
-                ))}
-              </>
-            )}
-            <button type="button" onClick={logout}>
-              Logout
-            </button>
+    <div className="app-shell">
+      <a className="skip-link" href="#workspace-content" onClick={(event) => {
+        event.preventDefault();
+        document.getElementById("workspace-content")?.focus();
+      }}>Skip to content</a>
+      <aside className="sidebar" aria-label="Workspace">
+        <a className="brand-link" href="#/datasets"><Brand /></a>
+        <nav className="sidebar-nav" aria-label="Workspace navigation">
+          <a href="#/datasets" aria-current={route.kind === "datasets" ? "page" : undefined}>
+            <span className="nav-icon" aria-hidden="true">▦</span> Datasets
+          </a>
+        </nav>
+        {activeDatasetId && <>
+          <div className="dataset-context">
+            <label htmlFor="active-dataset">Current dataset</label>
+            <select id="active-dataset" aria-label="Switch dataset" value={selectedDataset?.id ?? ""}
+              onChange={(event) => switchDataset(event.target.value)} disabled={datasets.length === 0}>
+              {!selectedDataset && <option value="">{datasetLabel}</option>}
+              {datasets.map((dataset) => <option key={dataset.id} value={dataset.id}>{dataset.name}</option>)}
+            </select>
+          </div>
+          <nav className="sidebar-nav" aria-label="Dataset investigation">
+            {views.map(([id, label, icon]) => (
+              <a key={id} href={datasetViewHref(activeDatasetId, id, activeQuery)}
+                aria-current={currentView === id ? "page" : undefined}>
+                <span className="nav-icon" aria-hidden="true">{icon}</span>{label}
+              </a>
+            ))}
           </nav>
-        )}
-      </header>
+        </>}
+        <div className="operator">
+          <span className="operator-avatar" aria-hidden="true">{operatorName.slice(0, 1).toUpperCase() || "O"}</span>
+          <span className="operator-name"><strong>{operatorName || "Operator"}</strong><small>Operator account</small></span>
+          <button type="button" onClick={logout}>Logout</button>
+        </div>
+      </aside>
 
-      {authError && (
-        <p className="alert" role="alert">
-          {authError}
-        </p>
-      )}
-      {signedIn === undefined && <p role="status">Loading…</p>}
-      {signedIn === false && (
-        <Login
-          onLogin={() => {
-            setAuthError("");
-            location.hash = "/datasets";
-            setSignedIn(true);
-          }}
-        />
-      )}
+      <div className="workspace">
+        <header className="workspace-top">
+          <nav className="breadcrumbs" aria-label="Breadcrumb">
+            {route.kind === "datasets" ? <span aria-current="page">Datasets</span> : <a href="#/datasets">Datasets</a>}
+            {activeDatasetId && <>
+              <span aria-hidden="true">/</span>
+              {currentView === "overview" ? <span aria-current="page">{datasetLabel}</span> : <>
+                <a href={datasetViewHref(activeDatasetId, "overview", activeQuery)}>{datasetLabel}</a>
+                <span aria-hidden="true">/</span>
+                {route.kind === "event-detail" && <>
+                  <a href={datasetViewHref(activeDatasetId, "events", activeQuery)}>Events</a>
+                  <span aria-hidden="true">/</span>
+                </>}
+                <span aria-current="page">{currentLabel}</span>
+              </>}
+            </>}
+          </nav>
+        </header>
+        <main className="workspace-content" id="workspace-content" tabIndex={-1}>
+          {authError && <p className="alert" role="alert">{authError}</p>}
 
-      {signedIn && route.kind === "datasets" && (
-        <Datasets
-          datasets={datasets}
-          loading={datasetsLoading}
-          error={datasetsError}
-          onRetry={() => setDatasetsReloadCount((c) => c + 1)}
-        />
-      )}
+          {route.kind === "datasets" && (
+            <Datasets
+              datasets={datasets}
+              loading={datasetsLoading}
+              error={datasetsError}
+              onRetry={() => setDatasetsReloadCount((c) => c + 1)}
+            />
+          )}
 
-      {signedIn && route.kind === "overview" && (
-        <Overview
-          key={`overview:${route.datasetId}`}
-          initialQuery={route.initialQuery}
-          datasetId={route.datasetId}
-          datasetName={selectedDataset?.name}
-          onExpired={handleExpired}
-        />
-      )}
+          {route.kind === "overview" && (
+            <Overview
+              key={`overview:${route.datasetId}`}
+              initialQuery={route.initialQuery}
+              datasetId={route.datasetId}
+              datasetName={selectedDataset?.name}
+              onExpired={handleExpired}
+            />
+          )}
 
-      {signedIn && route.kind === "events" && (
-        <Events
-          key={`events:${route.datasetId}`}
-          datasetId={route.datasetId}
-          datasetName={selectedDataset?.name}
-          initialQuery={route.initialQuery}
-          onQueryChange={updateEventQuery}
-          onExpired={handleExpired}
-        />
-      )}
+          {route.kind === "events" && (
+            <Events
+              key={`events:${route.datasetId}`}
+              datasetId={route.datasetId}
+              datasetName={selectedDataset?.name}
+              initialQuery={route.initialQuery}
+              onQueryChange={updateEventQuery}
+              onExpired={handleExpired}
+            />
+          )}
 
-      {signedIn && route.kind === "event-detail" && (
-        <EventDetail
-          key={`detail:${route.datasetId}:${route.eventId}`}
-          datasetId={route.datasetId}
-          eventId={route.eventId}
-          returnQuery={route.returnQuery}
-          datasetName={selectedDataset?.name}
-          onExpired={handleExpired}
-        />
-      )}
+          {route.kind === "event-detail" && (
+            <EventDetail
+              key={`detail:${route.datasetId}:${route.eventId}`}
+              datasetId={route.datasetId}
+              eventId={route.eventId}
+              returnQuery={route.returnQuery}
+              datasetName={selectedDataset?.name}
+              onExpired={handleExpired}
+            />
+          )}
 
-      {signedIn && route.kind === "sessions" && (
-        <Sessions
-          key={`sessions:${route.datasetId}`}
-          datasetId={route.datasetId}
-          datasetName={selectedDataset?.name}
-          initialQuery={route.initialQuery}
-          onExpired={handleExpired}
-        />
-      )}
+          {route.kind === "sessions" && (
+            <Sessions
+              key={`sessions:${route.datasetId}`}
+              datasetId={route.datasetId}
+              datasetName={selectedDataset?.name}
+              initialQuery={route.initialQuery}
+              onExpired={handleExpired}
+            />
+          )}
 
-      {signedIn && route.kind === "findings" && (
-        <Findings
-          key={`findings:${route.datasetId}`}
-          datasetId={route.datasetId}
-          datasetName={selectedDataset?.name}
-          initialQuery={route.initialQuery}
-          onExpired={handleExpired}
-        />
-      )}
+          {route.kind === "findings" && (
+            <Findings
+              key={`findings:${route.datasetId}`}
+              datasetId={route.datasetId}
+              datasetName={selectedDataset?.name}
+              initialQuery={route.initialQuery}
+              onExpired={handleExpired}
+            />
+          )}
 
-      {signedIn && route.kind === "reports" && (
-        <Reports
-          key={`reports:${route.datasetId}`}
-          datasetId={route.datasetId}
-          datasetName={selectedDataset?.name}
-          initialQuery={route.initialQuery}
-          onExpired={handleExpired}
-        />
-      )}
+          {route.kind === "reports" && (
+            <Reports
+              key={`reports:${route.datasetId}`}
+              datasetId={route.datasetId}
+              datasetName={selectedDataset?.name}
+              initialQuery={route.initialQuery}
+              onExpired={handleExpired}
+            />
+          )}
 
-      {signedIn && route.kind === "not-found" && (
-        <section aria-labelledby="not-found-heading">
-          <h2 id="not-found-heading">Page not found</h2>
-          <p>
-            The requested view does not exist. Return to <a href="#/datasets">Datasets</a>.
-          </p>
-        </section>
-      )}
-    </main>
+          {route.kind === "not-found" && (
+            <section aria-labelledby="not-found-heading">
+              <h2 id="not-found-heading">Page not found</h2>
+              <p>
+                The requested view does not exist. Return to <a href="#/datasets">Datasets</a>.
+              </p>
+            </section>
+          )}
+        </main>
+      </div>
+    </div>
   );
+}
+
+function Brand() {
+  return <span className="brand"><span className="brand-mark" aria-hidden="true" />CyberBee</span>;
 }
