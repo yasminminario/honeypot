@@ -211,7 +211,6 @@ export function EventsView({
   onRetry,
 }: EventsViewProps) {
   const encodedId = encodeURIComponent(datasetId);
-  const overviewHref = `#/datasets/${encodedId}/overview`;
   const headingLabel = datasetName ? `Events — ${datasetName}` : "Dataset events";
 
   const items = pageData?.items ?? [];
@@ -226,6 +225,7 @@ export function EventsView({
   const filtersApplied = hasActiveFilters(appliedDraft);
   const returnQuery = buildEventsQuery(validateAndBuildQueryParams(appliedDraft, currentPage).params);
   const detailQuery = returnQuery ? `?${returnQuery}` : "";
+  const overviewHref = `#/datasets/${encodedId}/overview${detailQuery}`;
 
   return (
     <section aria-labelledby="events-heading">
@@ -483,11 +483,13 @@ export function Events({
   datasetName,
   initialQuery = "",
   onExpired,
+  onQueryChange,
 }: {
   datasetId: string;
   datasetName?: string;
   initialQuery?: string;
   onExpired: () => void;
+  onQueryChange?: (datasetId: string, query: string) => void;
 }) {
   const initial = parseInitialFilters(initialQuery);
   const [draft, setDraft] = useState<FilterDraft>(initial.draft);
@@ -502,6 +504,11 @@ export function Events({
   // Reset state whenever datasetId or initialQuery changes across navigation.
   useEffect(() => {
     const parsed = parseInitialFilters(initialQuery);
+    // Our own URL updates reflect already-applied filters; keep unfinished draft edits.
+    const incoming = validateAndBuildQueryParams(parsed.draft, parsed.page);
+    const applied = validateAndBuildQueryParams(appliedDraft, page);
+    if (incoming.params && applied.params &&
+        buildEventsQuery(incoming.params) === buildEventsQuery(applied.params)) return;
     setDraft(parsed.draft);
     setAppliedDraft(parsed.draft);
     setPage(parsed.page);
@@ -565,8 +572,9 @@ export function Events({
       setCanRetry(false);
       setAppliedDraft(draft);
       setPage(1);
+      onQueryChange?.(datasetId, buildEventsQuery(validation.params));
     },
-    [draft],
+    [draft, datasetId, onQueryChange],
   );
 
   const handleReset = useCallback(() => {
@@ -575,7 +583,8 @@ export function Events({
     setPage(1);
     setError("");
     setCanRetry(false);
-  }, []);
+    onQueryChange?.(datasetId, buildEventsQuery(validateAndBuildQueryParams(DEFAULT_FILTER_DRAFT, 1).params));
+  }, [datasetId, onQueryChange]);
 
   const handleOrderChange = useCallback(
     (order: EventOrder) => {
@@ -585,9 +594,10 @@ export function Events({
       if (!validation.error) {
         setAppliedDraft((prev) => ({ ...prev, order }));
         setPage(1);
+        onQueryChange?.(datasetId, buildEventsQuery(validation.params));
       }
     },
-    [draft, appliedDraft],
+    [draft, appliedDraft, datasetId, onQueryChange],
   );
 
   const handlePageSizeChange = useCallback(
@@ -598,9 +608,10 @@ export function Events({
       if (!validation.error) {
         setAppliedDraft((prev) => ({ ...prev, page_size: pageSize }));
         setPage(1);
+        onQueryChange?.(datasetId, buildEventsQuery(validation.params));
       }
     },
-    [draft, appliedDraft],
+    [draft, appliedDraft, datasetId, onQueryChange],
   );
 
   const handlePageChange = useCallback(
@@ -608,8 +619,9 @@ export function Events({
       const totalPages = pageData?.total_pages ?? 0;
       const clamped = totalPages > 0 ? clampPage(nextPage, totalPages) : Math.max(1, nextPage);
       setPage(clamped);
+      onQueryChange?.(datasetId, buildEventsQuery(validateAndBuildQueryParams(appliedDraft, clamped).params));
     },
-    [pageData?.total_pages],
+    [pageData?.total_pages, appliedDraft, datasetId, onQueryChange],
   );
 
   const handleRetry = useCallback(() => {
