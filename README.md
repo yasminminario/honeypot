@@ -42,6 +42,12 @@ The older portion of each dataset trains the model, with the newest approximatel
 
 The baseline is unlabeled and may contain unusual activity. Busy sessions, legitimate behavior changes, and lab schedules can generate alerts. Reproducible tests compare independently generated routine sessions and unusual bursts in a held-out period. They measure detection on that fixture only and do not establish real-world accuracy. Anomalies are separate from rule-based findings and do not establish an attack.
 
+### Findings and export filters
+
+Events, CSV downloads, and PDF event statistics use the selected filters. Findings and PDF finding summaries run detection across the selected dataset, then include a finding when at least one of its evidence events matches every active filter. Time bounds are inclusive UTC instants applied to the evidence timestamp. IP address, username, event type, and outcome match the same evidence event. An entire finding may include evidence outside the selected dates or outcome. For example, an F-03 finding can match either a failure or a simulated success while retaining both in its evidence.
+
+A PDF can include the latest completed AI analysis for its dataset. Exporting reads the existing snapshot. A flagged session appears when at least one event inside its analyzed span matches every active filter. Counts labeled as snapshot counts cover the full analysis. CSV still exports only matching event rows.
+
 ### Migrations, seed, and tests
 
 When upgrading an existing lab to source-based routing, keep its `.env` and PostgreSQL volume. Stop the old collector and let Compose run the migration and seed before starting ingestion again.

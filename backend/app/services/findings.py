@@ -15,6 +15,8 @@ F02_THRESHOLD = 5
 F03_WINDOW = timedelta(minutes=10)
 F03_FAILED_THRESHOLD = 3
 
+F03_TITLE = "Simulated SSH login success after repeated failures"
+
 SIMULATED_SUCCESS_LABEL = (
     "Honeypot simulated login success (no real shell or dashboard access granted)"
 )
@@ -64,6 +66,31 @@ FAILURE_BURST_RULES: tuple[FailureBurstRule, ...] = (
         grouping_field="username",
         window=F02_WINDOW,
         threshold=F02_THRESHOLD,
+    ),
+)
+
+
+@dataclass(frozen=True)
+class RuleDescription:
+    id: RuleId
+    title: str
+    severity: Severity
+    description: str
+
+
+RULE_DESCRIPTIONS = tuple(
+    RuleDescription(
+        spec.rule, spec.title, spec.severity,
+        f"At least {spec.threshold} failed logins "
+        f"{'from the same IP' if spec.grouping_field == 'source_ip' else 'targeting the same username'} "
+        f"within {spec.window // timedelta(minutes=1)} minutes.",
+    )
+    for spec in FAILURE_BURST_RULES
+) + (
+    RuleDescription(
+        "F-03", F03_TITLE, "high",
+        f"A simulated successful login following at least {F03_FAILED_THRESHOLD} failed "
+        f"attempts from the same IP within {F03_WINDOW // timedelta(minutes=1)} minutes.",
     ),
 )
 
@@ -239,7 +266,7 @@ def _detect_success_after_failures(
             findings.append(
                 FindingRecord(
                     rule="F-03",
-                    title="Simulated SSH login success after repeated failures",
+                    title=F03_TITLE,
                     severity="high",
                     dataset_id=dataset_id,
                     grouping_field="source_ip",
@@ -313,6 +340,10 @@ def evaluate_findings(dataset_id: UUID, events: Iterable[Any]) -> FindingsReport
         )
     )
 
+    return summarize_findings(dataset_id, ordered)
+
+
+def summarize_findings(dataset_id: UUID, ordered: tuple[FindingRecord, ...]) -> FindingsReport:
     by_rule = {"F-01": 0, "F-02": 0, "F-03": 0}
     by_severity = {"high": 0, "medium": 0, "low": 0}
     for finding in ordered:
