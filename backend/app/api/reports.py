@@ -8,8 +8,9 @@ from sqlalchemy.orm import Session
 from ..auth import operator
 from ..db import database
 from ..models import Dataset, Event
+from ..services.anomalies import analysis_jobs
 from ..services.filters import EventFilterQuery, event_filter_params
-from ..services.findings import evaluate_findings
+from ..services.investigation import select_findings
 from ..services.reports import generate_csv, generate_pdf
 router = APIRouter(
     prefix="/datasets/{dataset_id}/export",
@@ -60,8 +61,8 @@ def export_report(
         content = generate_csv(events)
         media_type = "text/csv; charset=utf-8"
     else:
-        findings = evaluate_findings(dataset_id, events)
-        content = generate_pdf(dataset, events, filters, findings)
+        findings = select_findings(db, dataset_id, filters)
+        content = generate_pdf(dataset, events, filters, findings, analysis_jobs.get(dataset_id))
         media_type = "application/pdf"
 
     filename = f"cyberbee-{dataset_id}.{format}"

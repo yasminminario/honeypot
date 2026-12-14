@@ -108,8 +108,16 @@ def test_dataset_api_exposes_provenance_and_scopes_investigation(monkeypatch, tm
                 scoped_ids = {row["id"] for row in client.get(
                     f"{base}/events", params={"source_ip": "192.0.2.1", "page_size": 100},
                 ).json()["items"]}
-                evidence = {event_id for row in response.json()["items"] for event_id in row["evidence_event_ids"]}
-                assert evidence and evidence <= scoped_ids
+                findings = response.json()["items"]
+                with engine().connect() as db:
+                    dataset_ids = {str(event_id) for event_id in db.scalars(
+                        select(Event.id).where(Event.dataset_id == identity)
+                    )}
+                assert findings
+                for finding in findings:
+                    evidence = set(finding["evidence_event_ids"])
+                    assert evidence & scoped_ids
+                    assert evidence <= dataset_ids
     finally:
         with engine().begin() as connection:
             connection.execute(delete(Event).where(

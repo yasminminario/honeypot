@@ -23,6 +23,9 @@ export type FindingsResponse = {
   items: Finding[];
   total: number;
   summary: { total: number; by_rule: Record<string, number>; by_severity: Record<string, number> };
+  rules?: { id: string; title: string; severity: string; description: string }[];
+  scope_description?: string;
+  limitations?: string;
 };
 
 // Findings use the event filters, but not event-list pagination or ordering.
@@ -50,6 +53,17 @@ export function FindingsView({ datasetId, initialQuery = "", data }: ViewProps) 
     return <p className="alert" role="alert">Unexpected dataset in findings response.</p>;
   }
   return <>
+    {data.scope_description && <p className="muted">{data.scope_description}</p>}
+    {data.limitations && <p className="muted">{data.limitations}</p>}
+    {data.rules && <details className="panel" style={{ marginBlock: "1rem" }}>
+      <summary>How the detection rules work</summary>
+      <dl className="detail-list">
+        {data.rules.map(rule => <div key={rule.id}>
+          <dt><strong>{rule.id} | {rule.title}</strong> ({rule.severity})</dt>
+          <dd>{rule.description}</dd>
+        </div>)}
+      </dl>
+    </details>}
     <p role="status">{data.total} security finding(s).</p>
     <dl className="severity-counts">
       {(["high", "medium", "low"] as const).map(severity => <div className="card" key={severity}>
@@ -118,7 +132,10 @@ function FindingsBrowser({ datasetId, datasetName, initialQuery = "", onExpired 
       <a href={`#/datasets/${encodeURIComponent(datasetId)}/events${initialQuery ? `?${initialQuery}` : ""}`}>Review filters in Events</a>
     </div>
     {loading && <p role="status">Loading findings…</p>}
-    {error && <div className="alert" role="alert"><p>{error}</p><button type="button" onClick={() => setRetry(n => n + 1)}>Retry</button></div>}
+    {error && <div className="alert" role="alert">
+      <p>{invalidFilters ? "Invalid filters. Return to Events to review your filters." : error}</p>
+      {!invalidFilters && <button type="button" onClick={() => setRetry(n => n + 1)}>Retry</button>}
+    </div>}
     {!loading && !error && data && <FindingsView datasetId={datasetId} initialQuery={initialQuery} data={data} />}
   </section>;
 }

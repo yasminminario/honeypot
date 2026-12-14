@@ -97,7 +97,8 @@ function ReportsBrowser({ datasetId, datasetName, initialQuery = "", onExpired }
 
   return <section aria-labelledby="reports-heading">
     <h2 id="reports-heading">Reports — {datasetName ?? datasetId}</h2>
-    <p>Export normalized honeypot data for the selected dataset. Reports include all events matching the active filters, not only the current page.</p>
+    <p>CSV exports all events matching the active filters. The PDF summarizes those events and includes findings with matching evidence.</p>
+    <p className="muted">Findings are evaluated across the dataset and included when one evidence event matches all filters. A completed AI analysis for this dataset is included when available.</p>
     <div className="scope-banner">
       <p>Active filters: {filterError ? "Invalid" : query ? Array.from(new URLSearchParams(query), ([key, value]) => `${key}: ${value}`).join(" · ") : "None"}</p>
       <a href={eventsHref}>Review filters in Events</a>

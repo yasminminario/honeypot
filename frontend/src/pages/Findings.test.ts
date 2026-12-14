@@ -9,6 +9,11 @@ describe("Findings", () => {
   test("preserves supported filters and drops pagination and order", () => {
     expect(findingFilters("username=operator&simulated_success=false&page=3&page_size=10&order=asc")).toBe("username=operator&simulated_success=false");
   });
+  test("preserves both outcome selections and rejects invalid outcomes", () => {
+    expect(findingFilters("simulated_success=true&username=student")).toBe("username=student&simulated_success=true");
+    expect(findingFilters("simulated_success=false&username=student")).toBe("username=student&simulated_success=false");
+    expect(() => findingFilters("simulated_success=maybe")).toThrow("Invalid authentication outcome");
+  });
   test("rejects reversed date ranges", () => {
     expect(() => findingFilters("from=2026-02-01&to=2026-01-01")).toThrow();
   });
@@ -34,6 +39,23 @@ describe("Findings", () => {
   test("renders evidence, counts and simulated success label", () => {
     const html = renderToStaticMarkup(createElement(FindingsView, { datasetId: "ds-1", data }));
     expect(html).toContain("Synthetic finding"); expect(html).toContain("Honeypot simulated login success"); expect(html).toContain("#/datasets/ds-1/events/evt-2"); expect(html).toContain("Failed attempts");
+  });
+  test("shows the backend rule guide and evidence selection semantics", () => {
+    const html = renderToStaticMarkup(createElement(FindingsView, {
+      datasetId: "ds-1",
+      data: {
+        ...data,
+        rules: [{
+          id: "F-03", title: "Simulated success after repeated failures", severity: "high",
+          description: "At least 3 failed attempts from the same IP within 10 minutes.",
+        }],
+        scope_description: "At least one evidence event matches all filters.",
+        limitations: "Controlled honeypot indicators.",
+      },
+    }));
+    expect(html).toContain("How the detection rules work");
+    expect(html).toContain("At least 3 failed attempts from the same IP within 10 minutes.");
+    expect(html).toContain("At least one evidence event matches all filters.");
   });
   test("renders empty and loading states", () => {
     const html = renderToStaticMarkup(createElement(FindingsView, { datasetId: "ds-1", data: { ...data, total: 0, items: [], summary: { total: 0, by_rule: {}, by_severity: {} } } }));
