@@ -18,7 +18,7 @@ docker compose config --quiet
 docker compose up -d --build --wait --wait-timeout 120
 ```
 
-Setup prompts for a local operator password and writes the generated settings to the ignored `.env` file. Use the username `operator` and the password you entered at [the dashboard](http://localhost:5173). Open [FastAPI's interactive docs](http://localhost:8000/docs) for the API. The migration service runs Alembic, loads 120 generated events into **Synthetic Demo Data**, and initializes **Cowrie Captured Events** for the isolated SSH lab.
+Setup prompts for a local operator password and writes the generated settings to the ignored `.env` file. Use the username `operator` and the password you entered at [the dashboard](http://localhost:5173). Open [FastAPI's interactive docs](http://localhost:8000/docs) for the API. The migration service runs Alembic, seeds 80 sessions into **Synthetic Demo Data**, and initializes **Cowrie Captured Events** for the isolated SSH lab.
 
 ### Verify an SSH authentication event
 
@@ -31,6 +31,22 @@ docker compose run --rm --build ssh-client
 At the password prompt, enter `synthetic-lab-only` for a simulated success, or `synthetic-incorrect` for a failure. After a successful login, press Ctrl+C to close the connection. Wait a few seconds, then open **Cowrie Captured Events** and look for the recent `cowrie.login.success` or `cowrie.login.failed` row for `cyberbee-lab`.
 
 The frontend and API are published on IPv4 loopback. PostgreSQL and Cowrie have no host port mappings. Cowrie and the test client share an internal network, and the collector reads the Cowrie JSON file from a read-only mount. The application stores allowlisted telemetry fields. Source logs can contain the synthetic passwords and stay in the local Docker volume.
+
+### AI Analysis
+
+Open a dataset, select **AI Analysis**, and run an analysis. The API accepts a background job with `POST /api/v1/datasets/{id}/anomalies/train` and returns status and results from `GET /api/v1/datasets/{id}/anomalies`. One job runs at a time. Reads never train a model. Results are in-memory snapshots for this single-process deployment and are cleared on API restart. Run again to include new sessions.
+
+`session-iforest-v1` uses scikit-learn 1.7.2 Isolation Forest with 100 trees, up to 256 training samples per tree, a fixed random seed of 42, and a 5% baseline outlier threshold. It considers up to 2,000 recent sessions whose last authentication attempt was at least 30 minutes ago. Each session is described by failed attempts, simulated success ratio, authentication span, attempts per minute, and cyclic UTC start time. IDs, IP addresses, and usernames are excluded from model inputs. Attempts per minute uses a one-second minimum observation span.
+
+The older portion of each dataset trains the model, with the newest approximately 20% held out. Baseline sessions that end during the held-out period are excluded. At least 30 varied baseline sessions and five held-out sessions are needed. The demo seed includes 65 varied sessions in addition to the original 15, with unusual bursts in the held-out period. Positive scores are margins above the learned anomaly threshold. The interface shows up to 50 flagged sessions and links to their timelines.
+
+The baseline is unlabeled and may contain unusual activity. Busy sessions, legitimate behavior changes, and lab schedules can generate alerts. Reproducible tests compare independently generated routine sessions and unusual bursts in a held-out period. They measure detection on that fixture only and do not establish real-world accuracy. Anomalies are separate from rule-based findings and do not establish an attack.
+
+### Findings and export filters
+
+Events, CSV downloads, and PDF event statistics use the selected filters. Findings and PDF finding summaries run detection across the selected dataset, then include a finding when at least one of its evidence events matches every active filter. Time bounds are inclusive UTC instants applied to the evidence timestamp. IP address, username, event type, and outcome match the same evidence event. An entire finding may include evidence outside the selected dates or outcome. For example, an F-03 finding can match either a failure or a simulated success while retaining both in its evidence.
+
+A PDF can include the latest completed AI analysis for its dataset. Exporting reads the existing snapshot. A flagged session appears when at least one event inside its analyzed span matches every active filter. Counts labeled as snapshot counts cover the full analysis. CSV still exports only matching event rows.
 
 ### Migrations, seed, and tests
 

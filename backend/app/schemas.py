@@ -78,6 +78,15 @@ class FindingsSummary(BaseModel):
     by_severity: dict[str, int]
 
 
+class FindingRuleResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    title: str
+    severity: str
+    description: str
+
+
 class FindingsResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -85,6 +94,9 @@ class FindingsResponse(BaseModel):
     items: list[FindingResponse]
     total: int
     summary: FindingsSummary
+    rules: list[FindingRuleResponse]
+    scope_description: str
+    limitations: str
 
 
 class SessionSummary(BaseModel):

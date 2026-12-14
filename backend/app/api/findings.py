@@ -1,15 +1,15 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..auth import operator
 from ..db import database
-from ..models import Dataset, Event
+from ..models import Dataset
 from ..schemas import FindingsResponse
 from ..services.filters import EventFilterQuery, event_filter_params
-from ..services.findings import evaluate_findings
+from ..services.findings import RULE_DESCRIPTIONS
+from ..services.investigation import FINDING_LIMITATION, FINDING_SCOPE, select_findings
 
 router = APIRouter(prefix="/datasets/{dataset_id}/findings", dependencies=[Depends(operator)])
 
@@ -27,24 +27,15 @@ def findings(
     filters: EventFilterQuery = Depends(event_filter_params),
     db: Session = Depends(database),
 ) -> FindingsResponse:
-    """Calculate deterministic findings on the dataset's authorized filtered event set."""
-    conditions = filters.to_conditions(dataset_id)
+    """Select findings whose complete evidence includes a matching event."""
+    filters.validate()
 
     db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
     if db.get(Dataset, dataset_id) is None:
         raise HTTPException(404, "Dataset not found")
 
-    rows = db.execute(
-        select(
-            Event.id,
-            Event.dataset_id,
-            Event.occurred_at,
-            Event.event_type,
-            Event.source_ip,
-            Event.username,
-            Event.simulated_success,
-        )
-        .where(*conditions)
-        .order_by(Event.occurred_at.asc(), Event.id.asc())
-    ).all()
-    return evaluate_findings(dataset_id, rows)
+    report = select_findings(db, dataset_id, filters)
+    return FindingsResponse(
+        dataset_id=report.dataset_id, items=report.items, total=report.total, summary=report.summary,
+        rules=RULE_DESCRIPTIONS, scope_description=FINDING_SCOPE, limitations=FINDING_LIMITATION,
+    )

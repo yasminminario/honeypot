@@ -372,11 +372,13 @@ def test_session_detail_opens_listed_key_containing_slash(client, session_datase
 
 
 def test_sessions_run_on_seeded_lab_dataset(client):
-    list_resp = client.get(f"{ROOT}/{SYNTHETIC_DATASET_ID}/sessions")
+    list_resp = client.get(f"{ROOT}/{SYNTHETIC_DATASET_ID}/sessions", params={"page_size": 100})
     assert list_resp.status_code == 200, list_resp.text
     payload = list_resp.json()
-    assert payload["total"] == 15
-    assert sum(item["event_count"] for item in payload["items"]) == 120
+    assert payload["total"] == 80
+    original_sessions = [item for item in payload["items"] if item["session_key"].startswith("synthetic-")]
+    assert len(original_sessions) == 15
+    assert sum(item["event_count"] for item in original_sessions) == 120
 
     detail_resp = client.get(f"{ROOT}/{SYNTHETIC_DATASET_ID}/sessions/synthetic-00")
     assert detail_resp.status_code == 200, detail_resp.text

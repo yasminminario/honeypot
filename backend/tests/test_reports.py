@@ -14,6 +14,7 @@ from backend.app.dataset_sources import SYNTHETIC_DATASET_ID
 from backend.app.db import engine
 from backend.app.main import app
 from backend.app.models import Dataset, Event
+from backend.app.services.anomalies import Analysis, Anomaly, BehaviorFeatures, analysis_jobs
 from backend.app.services.filters import EventFilterQuery
 from backend.app.services.findings import evaluate_findings
 from backend.app.services.reports import (
@@ -409,6 +410,7 @@ def test_pdf_report_content(client, report_datasets):
     assert "Failed logins: 2" in text
     assert "Simulated successful logins: 1" in text
     assert "Total findings: 0" in text
+    assert "No findings matched the selected scope." in text
 
     assert "Reports Other" not in text
     assert "other-dataset-user" not in text
@@ -513,6 +515,47 @@ def test_export_filter_combinations(
 
 
 
+def test_pdf_includes_only_eligible_sessions_from_dataset_snapshot(client, report_datasets, monkeypatch):
+    main_id, other_id, _, _ = report_datasets
+    snapshot_time = BASE_TIME + timedelta(hours=1)
+    snapshot = Analysis(
+        "ready", analysis_time=snapshot_time, scored_sessions=16, anomaly_count=1,
+        items=(Anomaly(
+            "session-1", BASE_TIME, BASE_TIME + timedelta(seconds=10), 0.123,
+            BehaviorFeatures(2, 0, 10, 12),
+        ),),
+    )
+    reads = []
+
+    def get_snapshot(dataset_id):
+        reads.append(dataset_id)
+        return snapshot if dataset_id == main_id else Analysis("not_trained")
+
+    monkeypatch.setattr(analysis_jobs, "get", get_snapshot)
+    main_endpoint = f"{ROOT}/{main_id}/export"
+
+    def download_pdf(endpoint, **filters):
+        response = client.get(endpoint, params={"format": "pdf", **filters})
+        assert response.status_code == 200
+        return extract_pdf_text(response.content)
+
+    text = download_pdf(main_endpoint, username="student", simulated_success="false")
+    assert "AI Analysis" in text
+    assert snapshot.model_version in text
+    assert snapshot_time.isoformat() in text
+    assert "Sessions scored in the snapshot: 16" in text
+    assert "0.123" in text and "session-1" in text
+    # A later event in the same session lies outside the analyzed span.
+    text = download_pdf(main_endpoint, simulated_success="true")
+    assert "No available flagged sessions match the selected filters." in text
+    assert "0.123" not in text
+    assert "AI Analysis" not in download_pdf(f"{ROOT}/{other_id}/export")
+    response = client.get(main_endpoint, params={"format": "csv", "username": "student"})
+    assert response.status_code == 200
+    assert tuple(csv.DictReader(StringIO(response.text)).fieldnames) == CSV_COLUMNS
+    assert reads == [main_id, main_id, other_id]
+
+
 def test_pdf_findings_summary(client, report_datasets):
     main_id, _, _, _ = report_datasets
 
@@ -562,13 +605,53 @@ def test_pdf_findings_summary(client, report_datasets):
     assert "Failed logins: 5" in text
     assert "Simulated successful logins: 1" in text
     assert "Total findings: 3" in text
-    assert "F-01: 1" in text
-    assert "F-02: 1" in text
-    assert "F-03: 1" in text
-    assert "high: 1" in text
-    assert "medium: 1" in text
-    assert "low: 1" in text
+    assert "High: 1 | Medium: 1 | Low: 1" in text
+    assert "Priority Findings" in text and "Detection rules" in text
+    assert "At least 5 failed logins from the same IP within 5 minutes." in text
+    assert text.index("High | F-03") < text.index("Medium | F-01") < text.index("Low | F-02")
 
+    for outcome, count, findings_count in (("false", 5, 3), ("true", 1, 1)):
+        params = {"source_ip": "192.0.2.50", "simulated_success": outcome}
+        api_response = client.get(f"{ROOT}/{main_id}/findings", params=params)
+        pdf_response = client.get(f"{ROOT}/{main_id}/export", params={**params, "format": "pdf"})
+        csv_response = client.get(f"{ROOT}/{main_id}/export", params={**params, "format": "csv"})
+        assert api_response.status_code == pdf_response.status_code == csv_response.status_code == 200
+        assert api_response.json()["total"] == findings_count
+        text = extract_pdf_text(pdf_response.content)
+        assert f"Total findings: {findings_count}" in text
+        assert f"Total events: {count}" in text
+        assert "High | F-03" in text
+        assert "Failed attempts: 5 | Simulated successes: 1" in text
+        assert len(list(csv.DictReader(StringIO(csv_response.text)))) == count
+
+
+def test_pdf_priority_spans_pages_and_discloses_omissions():
+    from dataclasses import replace
+    from io import BytesIO
+
+    from pypdf import PdfReader
+
+    dataset = SimpleNamespace(id=uuid4(), name="Multipage synthetic dataset", source_type="synthetic")
+    sample = [
+        SimpleNamespace(
+            id=uuid4(), dataset_id=dataset.id, occurred_at=BASE_TIME + timedelta(seconds=index),
+            event_type="cowrie.login.success" if index == 3 else "cowrie.login.failed",
+            source_ip="192.0.2.10", username="trial", simulated_success=index == 3,
+        )
+        for index in range(4)
+    ]
+    report = evaluate_findings(dataset.id, sample)
+    findings = tuple(replace(report.items[0], grouping_value=f"192.0.2.{index + 10}") for index in range(15))
+    from backend.app.services.findings import summarize_findings
+    report = summarize_findings(dataset.id, findings)
+    pdf = PdfReader(BytesIO(generate_pdf(dataset, [], EventFilterQuery(), report)))
+    assert len(pdf.pages) >= 3
+    pages = [page.extract_text() for page in pdf.pages]
+    assert all(f"Page {index}" in text for index, text in enumerate(pages, 1))
+    text = " ".join(pages)
+    assert "3 omitted from this section" in text
+    assert text.count("Failed attempts: 3 | Simulated successes: 1") == 12
+    assert "Methodology and limitations" in text
 
 
 def test_export_performance_10000_events(client):

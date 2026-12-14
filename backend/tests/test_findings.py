@@ -430,7 +430,11 @@ def test_api_findings_requires_auth_and_checks_dataset_existence(client, db_data
 
     empty_resp = client.get(f"{ROOT}/{empty_id}/findings")
     assert empty_resp.status_code == 200
-    assert empty_resp.json() == {
+    empty = empty_resp.json()
+    assert [rule["id"] for rule in empty.pop("rules")] == ["F-01", "F-02", "F-03"]
+    assert "at least one of its evidence events" in empty.pop("scope_description")
+    assert "controlled honeypot" in empty.pop("limitations")
+    assert empty == {
         "dataset_id": str(empty_id),
         "items": [],
         "total": 0,
@@ -480,13 +484,30 @@ def test_api_findings_all_rules_isolation_and_safe_fields(client, db_datasets):
 def test_api_findings_respects_filters_and_rejects_bad_params(client, db_datasets):
     main_id, _, _, _ = db_datasets
 
-    # Filtering to failed logins only excludes simulated successes, so F-03 disappears.
+    # Outcome filters select findings without discarding related evidence.
     failed_only = client.get(
         f"{ROOT}/{main_id}/findings",
         params={"simulated_success": "false"},
     )
     assert failed_only.status_code == 200
-    assert {item["rule"] for item in failed_only.json()["items"]} == {"F-01", "F-02"}
+    assert {item["rule"] for item in failed_only.json()["items"]} == {"F-01", "F-02", "F-03"}
+    success_only = client.get(
+        f"{ROOT}/{main_id}/findings", params={"simulated_success": "true"},
+    )
+    assert success_only.status_code == 200
+    high, = success_only.json()["items"]
+    assert high["rule"] == "F-03"
+    assert (high["failed_attempt_count"], high["simulated_success_count"]) == (5, 1)
+    assert len(high["evidence_event_ids"]) == 6
+
+    # Both bounds match only the success. Earlier failures still support F-03.
+    endpoint = f"{ROOT}/{main_id}/findings"
+    at_success = "2026-02-01T10:02:00Z"
+    bounds = {"from": at_success, "to": at_success, "source_ip": "192.0.2.10"}
+    assert client.get(endpoint, params=bounds).json()["items"] == [high]
+    # The username and type must match the SAME evidence event.
+    assert client.get(endpoint, params={**bounds, "username": "acct-1"}).json()["items"] == []
+    assert client.get(endpoint, params={**bounds, "event_type": FAILED_EVENT_TYPE}).json()["items"] == []
 
     # Filtering by source_ip isolates findings to 192.0.2.10.
     ip_filtered = client.get(

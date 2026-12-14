@@ -3,12 +3,18 @@ from io import StringIO, BytesIO
 from datetime import datetime, timezone
 from functools import lru_cache
 
+from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
+from reportlab.platypus import KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 from xml.sax.saxutils import escape
+
+
+from .anomalies import Analysis
+from .findings import FAILED_EVENT_TYPE, RULE_DESCRIPTIONS, SUCCESS_EVENT_TYPE
+from .investigation import FINDING_LIMITATION, FINDING_SCOPE
 
 
 CSV_COLUMNS = (
@@ -65,44 +71,97 @@ def generate_csv(events) -> bytes:
 
     return output.getvalue().encode("utf-8")
 
-def generate_pdf(dataset, events, filters, findings) -> bytes:
+INK = colors.HexColor("#172135")
+MUTED = colors.HexColor("#45546a")
+GOLD = colors.HexColor("#a0651c")
+PALE = colors.HexColor("#f3f5f8")
+LINE = colors.HexColor("#dce2e9")
+SEVERITY_ORDER = ("high", "medium", "low")
+PRIORITY_LIMIT = 12
+
+
+def report_page(canvas, document):
+    width, height = A4
+    left, right = document.leftMargin, width - document.rightMargin
+    canvas.saveState()
+    canvas.setStrokeColor(LINE)
+    canvas.line(left, height - 46, right, height - 46)
+    canvas.line(left, 40, right, 40)
+    canvas.setFont("Helvetica-Bold", 9)
+    canvas.setFillColor(INK)
+    canvas.drawString(left, height - 34, "CYBERBEE")
+    canvas.setFont("Helvetica", 9)
+    canvas.setFillColor(MUTED)
+    canvas.drawRightString(right, height - 34, "Security investigation")
+    canvas.drawString(left, 26, "Controlled simulation / educational use")
+    canvas.drawRightString(right, 26, f"Page {document.page}")
+    canvas.restoreState()
+
+
+def report_table(rows, widths, body):
+    cells = [[Paragraph(escape(str(value)), body) for value in row] for row in rows]
+    table = Table(cells, colWidths=widths, hAlign="LEFT", repeatRows=1)
+    table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), LINE),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [PALE, colors.white]),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("TOPPADDING", (0, 0), (-1, -1), 7),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
+        ("LEFTPADDING", (0, 0), (-1, -1), 9),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 9),
+        ("LINEBELOW", (0, 0), (-1, 0), .5, LINE),
+    ]))
+    return table
+
+
+def matching_anomalies(events, analysis: Analysis):
+    candidates = {item.session_key: item for item in analysis.items}
+    matching_keys = set()
+    for event in events:
+        candidate = candidates.get(event.session_key)
+        if candidate and candidate.started_at <= event.occurred_at <= candidate.ended_at:
+            matching_keys.add(event.session_key)
+    return [item for item in analysis.items if item.session_key in matching_keys]
+
+
+def generate_pdf(dataset, events, filters, findings, analysis: Analysis | None = None) -> bytes:
     output = BytesIO()
-    document = SimpleDocTemplate(output, pagesize=A4)
-    styles = getSampleStyleSheet()
-    value_style = ParagraphStyle("ReportValue", parent=styles["Normal"], fontName=report_value_font())
-    story = []
+    document = SimpleDocTemplate(
+        output, pagesize=A4, leftMargin=48, rightMargin=48,
+        topMargin=61, bottomMargin=54, title="CyberBee Security Report",
+        author="CyberBee",
+    )
+    base = getSampleStyleSheet()
+    body = ParagraphStyle(
+        "ReportBody", parent=base["Normal"], fontName=report_value_font(),
+        textColor=INK, fontSize=10.5, leading=15, spaceAfter=6,
+    )
+    title = ParagraphStyle(
+        "ReportTitle", parent=base["Title"], alignment=0, textColor=INK,
+        fontSize=26, leading=31, spaceAfter=12,
+    )
+    section = ParagraphStyle(
+        "ReportSection", parent=base["Heading2"], textColor=INK,
+        fontSize=15, leading=19, spaceBefore=14, spaceAfter=7,
+    )
+    finding_heading = ParagraphStyle(
+        "ReportFinding", parent=base["Heading3"], textColor=GOLD,
+        fontSize=11, leading=15, spaceBefore=9, spaceAfter=4,
+    )
 
-    story.append(Paragraph("CyberBee Security Report", styles["Title"]))
-    story.append(Spacer(1, 12))
+    def paragraph(value, style=body):
+        return Paragraph(escape(str(value)), style)
 
-    story.append(Paragraph(
-        "Controlled simulation / educational use",
-        styles["Normal"]
-    ))
-    story.append(Spacer(1, 12))
-
-    generated_at = datetime.now(timezone.utc).isoformat()
-
-    story.append(Paragraph(
-        "Dataset Information", styles["Heading2"]
-    ))
-
-    story.append(Paragraph(
-        f"Dataset: {escape(dataset.name)}", value_style
-    ))
-
-    story.append(Paragraph(
-        f"Dataset ID: {dataset.id}", styles["Normal"]
-    ))
-
-    story.append(Paragraph(
-        f"Generated at (UTC): {generated_at}", styles["Normal"]
-    ))
-
-    story.append(Spacer(1, 12))
-
-    story.append(Paragraph("Active Filters", styles["Heading2"]))
-
+    total = len(events)
+    sessions = len({event.session_key for event in events})
+    failed = sum(event.event_type == FAILED_EVENT_TYPE for event in events)
+    successes = sum(event.event_type == SUCCESS_EVENT_TYPE for event in events)
+    summary = findings.summary
+    source = {
+        "synthetic": "Generated synthetic fixtures.",
+        "simulated": "Controlled simulation data.",
+        "cowrie": "Authentication telemetry captured in the isolated Cowrie lab.",
+    }.get(getattr(dataset, "source_type", None), "No dataset provenance label was supplied.")
     active_filters = {
         "From (UTC)": filters.from_time,
         "To (UTC)": filters.to_time,
@@ -111,77 +170,119 @@ def generate_pdf(dataset, events, filters, findings) -> bytes:
         "Username": filters.username,
         "Simulated success": filters.simulated_success,
     }
-
-    for label, value in active_filters.items():
-        if value is not None:
-            story.append(Paragraph(
-                f"{label}: {escape(format_filter_value(value))}",
-                value_style,
+    active = [(label, format_filter_value(value)) for label, value in active_filters.items() if value is not None]
+    story = [
+        paragraph("CyberBee Security Report", title),
+        paragraph(f"Dataset: {dataset.name}"),
+        paragraph(f"Dataset ID: {dataset.id}"),
+        paragraph(f"Generated at (UTC): {datetime.now(timezone.utc).isoformat()}"),
+        paragraph("Executive summary", section),
+        paragraph(source),
+        paragraph(
+            f"The selected event scope contains {total} events across {sessions} sessions, "
+            f"including {failed} failed and {successes} simulated successful logins. "
+            f"{summary.total} findings matched the selection, of which "
+            f"{summary.by_severity['high']} were high severity."
+        ),
+        paragraph("Active Filters", section),
+    ]
+    if active:
+        story.extend(paragraph(f"{label}: {value}") for label, value in active)
+    else:
+        story.append(paragraph("No active filters"))
+    story.extend([
+        paragraph("Event statistics", section),
+        report_table(
+            [("Event volume", "Authentication outcomes"),
+             (f"Total events: {total}", f"Failed logins: {failed}"),
+             (f"Unique sessions: {sessions}", f"Simulated successful logins: {successes}")],
+            [document.width / 2] * 2, body,
+        ),
+        paragraph("Findings summary", section),
+        paragraph(f"Total findings: {summary.total}"),
+        report_table(
+            [("Severity", "Detection rule", "Findings")] + [
+                (rule.severity.capitalize(), f"{rule.id} | {rule.title}", summary.by_rule[rule.id])
+                for rule in RULE_DESCRIPTIONS
+            ],
+            [75, document.width - 137, 62], body,
+        ),
+        Spacer(1, 6),
+        paragraph("Findings by severity: " + " | ".join(
+            f"{severity.capitalize()}: {summary.by_severity[severity]}" for severity in SEVERITY_ORDER
+        )),
+        paragraph("Priority Findings", section),
+    ])
+    ordered = sorted(findings.items, key=lambda finding: SEVERITY_ORDER.index(finding.severity))
+    if not ordered:
+        story.append(paragraph("No findings matched the selected scope."))
+    else:
+        shown = ordered[:PRIORITY_LIMIT]
+        omitted = len(ordered) - len(shown)
+        story.append(paragraph(
+            f"Showing {len(shown)} of {len(ordered)} findings, ordered by severity and recency. "
+            f"{omitted} omitted from this section."
+        ))
+        for finding in shown:
+            grouping = "Source IP" if finding.grouping_field == "source_ip" else "Username"
+            story.append(KeepTogether([
+                paragraph(f"{finding.severity.capitalize()} | {finding.rule} | {finding.title}", finding_heading),
+                paragraph(f"{grouping}: {finding.grouping_value}"),
+                paragraph(f"Evidence window (UTC): {format_filter_value(finding.window_start)} to {format_filter_value(finding.window_end)}"),
+                paragraph(
+                    f"Failed attempts: {finding.failed_attempt_count} | "
+                    f"Simulated successes: {finding.simulated_success_count}"
+                ),
+                paragraph(finding.description),
+            ]))
+    if analysis is not None and analysis.status == "ready":
+        matching = matching_anomalies(events, analysis)
+        story.extend([
+            paragraph("AI Analysis", section),
+            paragraph(f"Model: Isolation Forest | {analysis.model_version}"),
+            paragraph(f"Analysis snapshot (UTC): {format_filter_value(analysis.analysis_time)}"),
+            paragraph(
+                f"Sessions scored in the snapshot: {analysis.scored_sessions} | "
+                f"Sessions flagged in the snapshot: {analysis.anomaly_count}"
+            ),
+            paragraph(
+                "A flagged session is included when an event within its analyzed time span matches all "
+                "report filters. Scores describe the full analyzed session relative to its baseline. "
+                "They do not represent attack probabilities."
+            ),
+        ])
+        if len(analysis.items) < analysis.anomaly_count:
+            story.append(paragraph(
+                f"The snapshot retained the {len(analysis.items)} highest-scoring flagged sessions "
+                "for review. Matching is limited to that set."
             ))
-
-    if all(value is None for value in active_filters.values()):
-        story.append(Paragraph(
-            "No active filters", styles["Normal"]
-        ))
-
-    story.append(Spacer(1, 12))
-    total_events = len(events)
-    unique_sessions = len({event.session_key for event in events})
-
-    failed_logins = sum(
-        1 for event in events
-        if event.event_type == "cowrie.login.failed"
-    )
-
-    successful_logins = sum(
-        1 for event in events
-        if event.event_type == "cowrie.login.success"
-    )
-
-    story.append(Paragraph("Event Statistics", styles["Heading2"]))
-
-    statistics = {
-        "Total events": total_events,
-        "Unique sessions": unique_sessions,
-        "Failed logins": failed_logins,
-        "Simulated successful logins": successful_logins,
-    }
-
-    for label, value in statistics.items():
-        story.append(Paragraph(
-            f"{label}: {value}", styles["Normal"]
-        ))
-
-    story.append(Spacer(1, 12))
-    story.append(Paragraph("Security Findings", styles["Heading2"]))
-
-    summary = findings.summary
-
-    story.append(Paragraph(
-        f"Total findings: {summary.total}",
-        styles["Normal"]
-    ))
-
-    story.append(Paragraph(
-        "Findings by severity", styles["Heading3"]
-    ))
-
-    for severity, count in summary.by_severity.items():
-        story.append(Paragraph(
-            f"{escape(str(severity))}: {count}",
-            styles["Normal"]
-        ))
-
-    story.append(Paragraph(
-        "Findings by rule", styles["Heading3"]
-    ))
-
-    for rule, count in summary.by_rule.items():
-        story.append(Paragraph(
-            f"{escape(str(rule))}: {count}",
-            styles["Normal"]
-        ))
-
-    story.append(Spacer(1, 12))
-    document.build(story)
+        if not matching:
+            story.append(paragraph("No available flagged sessions match the selected filters."))
+        else:
+            story.append(report_table(
+                [("Session / authentication span (UTC)", "Score", "Behavior")] + [
+                    (
+                        f"{item.session_key} | {format_filter_value(item.started_at)} to "
+                        f"{format_filter_value(item.ended_at)}",
+                        f"{item.score:.3f}",
+                        f"{item.features.failed_attempts} failures | "
+                        f"{item.features.success_ratio:.0%} simulated success | "
+                        f"{item.features.attempts_per_minute:.1f} attempts/min",
+                    )
+                    for item in matching
+                ],
+                [document.width - 218, 48, 170], body,
+            ))
+    story.append(paragraph("Detection rules", section))
+    for rule in RULE_DESCRIPTIONS:
+        story.extend([
+            paragraph(f"{rule.id} | {rule.severity.capitalize()} | {rule.title}", finding_heading),
+            paragraph(rule.description),
+        ])
+    story.extend([
+        paragraph("Methodology and limitations", section),
+        paragraph(FINDING_SCOPE),
+        paragraph(FINDING_LIMITATION),
+    ])
+    document.build(story, onFirstPage=report_page, onLaterPages=report_page)
     return output.getvalue()

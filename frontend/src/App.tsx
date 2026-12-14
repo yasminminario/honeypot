@@ -7,16 +7,17 @@ import { Overview } from "./pages/Overview";
 import { Sessions } from "./pages/Sessions";
 import { Findings } from "./pages/Findings";
 import { Reports } from "./pages/Reports";
+import { Analysis } from "./pages/Analysis";
 
 export type AppRoute =
   | { kind: "datasets" }
   | { kind: "overview"; datasetId: string; initialQuery?: string }
-  | { kind: "sessions" | "findings" | "reports"; datasetId: string; initialQuery: string }
+  | { kind: "sessions" | "findings" | "reports" | "analysis"; datasetId: string; initialQuery: string }
   | { kind: "events"; datasetId: string; initialQuery: string }
   | { kind: "event-detail"; datasetId: string; eventId: string; returnQuery: string }
   | { kind: "not-found" };
 
-const RESERVED_SUBVIEWS = new Set(["overview", "events", "sessions", "findings", "reports"]);
+const RESERVED_SUBVIEWS = new Set(["overview", "events", "sessions", "findings", "reports", "analysis"]);
 
 function safeDecode(segment: string): string {
   try {
@@ -45,7 +46,7 @@ export function parseRoute(hash: string): AppRoute {
     if (parts.length === 3 && parts[2] === "events") {
       return { kind: "events", datasetId, initialQuery: query };
     }
-    if (parts.length === 3 && (parts[2] === "sessions" || parts[2] === "findings" || parts[2] === "reports")) {
+    if (parts.length === 3 && (parts[2] === "sessions" || parts[2] === "findings" || parts[2] === "reports" || parts[2] === "analysis")) {
       return { kind: parts[2], datasetId, initialQuery: query };
     }
     if (parts.length === 4 && parts[2] === "events" && parts[3]) {
@@ -59,11 +60,18 @@ export function parseRoute(hash: string): AppRoute {
   return { kind: "not-found" };
 }
 
-export function datasetViewHref(datasetId: string, view: "overview" | "events" | "sessions" | "findings" | "reports", query = ""): string {
+export function datasetViewHref(datasetId: string, view: "overview" | "events" | "sessions" | "findings" | "reports" | "analysis", query = ""): string {
   return `#/datasets/${encodeURIComponent(datasetId)}/${view}${query ? `?${query}` : ""}`;
 }
 
 export function navigationQuery(route: AppRoute): string {
+  if (route.kind === "sessions") {
+    const query = new URLSearchParams(route.initialQuery);
+    if (query.has("session")) {
+      query.delete("session");
+      return query.toString();
+    }
+  }
   return "initialQuery" in route ? route.initialQuery ?? "" : "returnQuery" in route ? route.returnQuery : "";
 }
 
@@ -156,7 +164,7 @@ export default function App() {
   function switchDataset(nextDatasetId: string) {
     if (!nextDatasetId || nextDatasetId === activeDatasetId) return;
     // A different dataset gets fresh filters and no old evidence identifiers.
-    const targetView = route.kind === "events" || route.kind === "sessions" || route.kind === "findings" || route.kind === "reports" ? route.kind : "overview";
+    const targetView = route.kind === "events" || route.kind === "sessions" || route.kind === "findings" || route.kind === "reports" || route.kind === "analysis" ? route.kind : "overview";
     location.hash = datasetViewHref(nextDatasetId, targetView);
   }
 
@@ -165,6 +173,7 @@ export default function App() {
     ["events", "Events", "≡"],
     ["sessions", "Sessions", "⇄"],
     ["findings", "Findings", "◇"],
+    ["analysis", "AI Analysis", "∿"],
     ["reports", "Reports", "⇩"],
   ] as const;
   const currentView = route.kind === "event-detail" ? "events" : route.kind;
@@ -321,6 +330,10 @@ export default function App() {
               initialQuery={route.initialQuery}
               onExpired={handleExpired}
             />
+          )}
+
+          {route.kind === "analysis" && (
+            <Analysis key={route.datasetId} datasetId={route.datasetId} onExpired={handleExpired} />
           )}
 
           {route.kind === "not-found" && (
