@@ -13,8 +13,8 @@ from xml.sax.saxutils import escape
 
 
 from .anomalies import Analysis
-from .findings import FAILED_EVENT_TYPE, RULE_DESCRIPTIONS, SUCCESS_EVENT_TYPE
-from .investigation import FINDING_LIMITATION, FINDING_SCOPE
+from .findings import FAILED_EVENT_TYPE, SUCCESS_EVENT_TYPE, rules_for_source
+from .investigation import finding_guidance
 
 
 CSV_COLUMNS = (
@@ -80,7 +80,7 @@ SEVERITY_ORDER = ("high", "medium", "low")
 PRIORITY_LIMIT = 12
 
 
-def report_page(canvas, document):
+def report_page(canvas, document, footer_label: str = "Controlled simulation / educational use"):
     width, height = A4
     left, right = document.leftMargin, width - document.rightMargin
     canvas.saveState()
@@ -93,7 +93,7 @@ def report_page(canvas, document):
     canvas.setFont("Helvetica", 9)
     canvas.setFillColor(MUTED)
     canvas.drawRightString(right, height - 34, "Security investigation")
-    canvas.drawString(left, 26, "Controlled simulation / educational use")
+    canvas.drawString(left, 26, footer_label)
     canvas.drawRightString(right, 26, f"Page {document.page}")
     canvas.restoreState()
 
@@ -154,21 +154,40 @@ def generate_pdf(dataset, events, filters, findings, analysis: Analysis | None =
 
     total = len(events)
     sessions = len({event.session_key for event in events})
-    failed = sum(event.event_type == FAILED_EVENT_TYPE for event in events)
-    successes = sum(event.event_type == SUCCESS_EVENT_TYPE for event in events)
+    failed = sum(
+        (event.simulated_success is False or event.event_type == FAILED_EVENT_TYPE)
+        for event in events
+    )
+    successes = sum(
+        (event.simulated_success is True or event.event_type == SUCCESS_EVENT_TYPE)
+        for event in events
+    )
     summary = findings.summary
+    source_type = getattr(dataset, "source_type", None)
+    is_external = source_type == "external"
     source = {
         "synthetic": "Generated synthetic fixtures.",
         "simulated": "Controlled simulation data.",
         "cowrie": "Authentication telemetry captured in the isolated Cowrie lab.",
-    }.get(getattr(dataset, "source_type", None), "No dataset provenance label was supplied.")
+        "external": "Authentication telemetry ingested from an authorized external application.",
+    }.get(source_type, "No dataset provenance label was supplied.")
+    success_phrase = "successful logins" if is_external else "simulated successful logins"
+    success_metric_label = "Successful logins" if is_external else "Simulated successful logins"
+    success_finding_label = "Successful logins" if is_external else "Simulated successes"
+    rules = rules_for_source(source_type or "cowrie")
+    scope_text, limitation_text = finding_guidance(source_type or "cowrie")
+    footer_label = (
+        "External application telemetry / investigative use"
+        if is_external
+        else "Controlled simulation / educational use"
+    )
     active_filters = {
         "From (UTC)": filters.from_time,
         "To (UTC)": filters.to_time,
         "Event type": filters.event_type,
         "Source IP": filters.source_ip,
         "Username": filters.username,
-        "Simulated success": filters.simulated_success,
+        "Successful outcome" if is_external else "Simulated success": filters.simulated_success,
     }
     active = [(label, format_filter_value(value)) for label, value in active_filters.items() if value is not None]
     story = [
@@ -180,7 +199,7 @@ def generate_pdf(dataset, events, filters, findings, analysis: Analysis | None =
         paragraph(source),
         paragraph(
             f"The selected event scope contains {total} events across {sessions} sessions, "
-            f"including {failed} failed and {successes} simulated successful logins. "
+            f"including {failed} failed and {successes} {success_phrase}. "
             f"{summary.total} findings matched the selection, of which "
             f"{summary.by_severity['high']} were high severity."
         ),
@@ -195,7 +214,7 @@ def generate_pdf(dataset, events, filters, findings, analysis: Analysis | None =
         report_table(
             [("Event volume", "Authentication outcomes"),
              (f"Total events: {total}", f"Failed logins: {failed}"),
-             (f"Unique sessions: {sessions}", f"Simulated successful logins: {successes}")],
+             (f"Unique sessions: {sessions}", f"{success_metric_label}: {successes}")],
             [document.width / 2] * 2, body,
         ),
         paragraph("Findings summary", section),
@@ -203,7 +222,7 @@ def generate_pdf(dataset, events, filters, findings, analysis: Analysis | None =
         report_table(
             [("Severity", "Detection rule", "Findings")] + [
                 (rule.severity.capitalize(), f"{rule.id} | {rule.title}", summary.by_rule[rule.id])
-                for rule in RULE_DESCRIPTIONS
+                for rule in rules
             ],
             [75, document.width - 137, 62], body,
         ),
@@ -231,7 +250,7 @@ def generate_pdf(dataset, events, filters, findings, analysis: Analysis | None =
                 paragraph(f"Evidence window (UTC): {format_filter_value(finding.window_start)} to {format_filter_value(finding.window_end)}"),
                 paragraph(
                     f"Failed attempts: {finding.failed_attempt_count} | "
-                    f"Simulated successes: {finding.simulated_success_count}"
+                    f"{success_finding_label}: {finding.simulated_success_count}"
                 ),
                 paragraph(finding.description),
             ]))
@@ -259,6 +278,7 @@ def generate_pdf(dataset, events, filters, findings, analysis: Analysis | None =
         if not matching:
             story.append(paragraph("No available flagged sessions match the selected filters."))
         else:
+            success_ratio_label = "success rate" if is_external else "simulated success"
             story.append(report_table(
                 [("Session / authentication span (UTC)", "Score", "Behavior")] + [
                     (
@@ -266,7 +286,7 @@ def generate_pdf(dataset, events, filters, findings, analysis: Analysis | None =
                         f"{format_filter_value(item.ended_at)}",
                         f"{item.score:.3f}",
                         f"{item.features.failed_attempts} failures | "
-                        f"{item.features.success_ratio:.0%} simulated success | "
+                        f"{item.features.success_ratio:.0%} {success_ratio_label} | "
                         f"{item.features.attempts_per_minute:.1f} attempts/min",
                     )
                     for item in matching
@@ -274,15 +294,16 @@ def generate_pdf(dataset, events, filters, findings, analysis: Analysis | None =
                 [document.width - 218, 48, 170], body,
             ))
     story.append(paragraph("Detection rules", section))
-    for rule in RULE_DESCRIPTIONS:
+    for rule in rules:
         story.extend([
             paragraph(f"{rule.id} | {rule.severity.capitalize()} | {rule.title}", finding_heading),
             paragraph(rule.description),
         ])
     story.extend([
         paragraph("Methodology and limitations", section),
-        paragraph(FINDING_SCOPE),
-        paragraph(FINDING_LIMITATION),
+        paragraph(scope_text),
+        paragraph(limitation_text),
     ])
-    document.build(story, onFirstPage=report_page, onLaterPages=report_page)
+    draw_page = lambda canvas, doc: report_page(canvas, doc, footer_label)
+    document.build(story, onFirstPage=draw_page, onLaterPages=draw_page)
     return output.getvalue()

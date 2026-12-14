@@ -1,9 +1,62 @@
 from datetime import datetime
 from ipaddress import IPv4Address, IPv6Address
+import re
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Field
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
+
+EVENT_TYPE_RE = re.compile(r"^[a-zA-Z0-9._:-]+$")
+FORBIDDEN_SECRET_KEYS = frozenset({
+    "password",
+    "passwd",
+    "pwd",
+    "secret",
+    "token",
+    "access_token",
+    "refresh_token",
+    "id_token",
+    "api_key",
+    "apikey",
+    "cookie",
+    "cookies",
+    "session_cookie",
+    "authorization",
+    "private_key",
+    "credential",
+    "credentials",
+    "passphrase",
+    "jwt",
+    "session_token",
+})
+FORBIDDEN_KEY_SUFFIXES = (
+    "_password",
+    "_passwd",
+    "_secret",
+    "_token",
+    "_cookie",
+    "_api_key",
+    "_private_key",
+)
+
+
+def is_forbidden_secret_key(key: str) -> bool:
+    normalized = key.strip().lower()
+    return normalized in FORBIDDEN_SECRET_KEYS or normalized.endswith(FORBIDDEN_KEY_SUFFIXES)
+
+
+def _ensure_no_control_chars(value: str, field_name: str) -> str:
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        raise ValueError(f"{field_name} contains unsupported control characters")
+    return value
 
 
 def require_iso_timestamp(value):
@@ -28,6 +81,8 @@ class DatasetResponse(BaseModel):
     source_type: str
     description: str | None
     created_at: datetime
+    event_count: int = 0
+    last_ingested_at: datetime | None = None
 
 
 class EventResponse(BaseModel):
@@ -122,3 +177,84 @@ class SessionPage(BaseModel):
 
 class SessionDetailResponse(SessionSummary):
     events: list[EventResponse]
+
+
+class ExternalAuthEventIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    external_event_id: str = Field(min_length=1, max_length=128)
+    timestamp: EventTimestamp
+    event_type: str = Field(min_length=1, max_length=100)
+    outcome: Literal["failed", "successful"] | None = None
+    source_ip: IPv4Address | IPv6Address | None = None
+    username: str | None = Field(default=None, max_length=255)
+    correlation_id: str | None = Field(default=None, max_length=128)
+    source_id: str | None = Field(default=None, min_length=1, max_length=64)
+    metadata: dict[str, str | int | float | bool | None] = Field(default_factory=dict)
+
+    @field_validator("external_event_id", "event_type")
+    @classmethod
+    def validate_required_text(cls, value: str, info) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError(f"{info.field_name} must not be blank")
+        _ensure_no_control_chars(stripped, info.field_name)
+        if info.field_name == "event_type" and not EVENT_TYPE_RE.match(stripped):
+            raise ValueError("event_type contains invalid characters")
+        return stripped
+
+    @field_validator("username", "correlation_id", "source_id")
+    @classmethod
+    def validate_optional_text(cls, value: str | None, info) -> str | None:
+        if value is None:
+            return None
+        _ensure_no_control_chars(value, info.field_name)
+        if info.field_name in ("correlation_id", "source_id") and not value.strip():
+            raise ValueError(f"{info.field_name} must not be blank")
+        return value.strip() if info.field_name in ("correlation_id", "source_id") else value
+
+    @field_validator("source_ip")
+    @classmethod
+    def validate_source_ip(cls, value: IPv4Address | IPv6Address | None):
+        if value is not None and getattr(value, "scope_id", None) is not None:
+            raise ValueError("source_ip must not include a scope ID")
+        return value
+
+    @model_validator(mode="after")
+    def validate_metadata_and_safety(self):
+        if len(self.metadata) > 16:
+            raise ValueError("metadata may contain at most 16 entries")
+        for key, val in self.metadata.items():
+            if not key or len(key) > 64:
+                raise ValueError("metadata keys must be 1 to 64 characters")
+            _ensure_no_control_chars(key, "metadata key")
+            if is_forbidden_secret_key(key):
+                raise ValueError("Authentication secrets must not be included in metadata")
+            if isinstance(val, str):
+                if len(val) > 256:
+                    raise ValueError("metadata string values must be at most 256 characters")
+                _ensure_no_control_chars(val, "metadata value")
+        return self
+
+
+class ExternalAuthBatchIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    events: list[ExternalAuthEventIn] = Field(min_length=1, max_length=100)
+
+
+class ExternalAuthIngestItemResult(BaseModel):
+    external_event_id: str
+    event_id: UUID
+    dataset_id: UUID
+    source_id: str
+    status: Literal["created", "duplicate"]
+    occurred_at: datetime
+
+
+class ExternalAuthBatchResponse(BaseModel):
+    dataset_id: UUID
+    source_id: str
+    created_count: int
+    duplicate_count: int
+    items: list[ExternalAuthIngestItemResult]

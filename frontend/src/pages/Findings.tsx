@@ -47,8 +47,8 @@ export function findingEvidenceHref(datasetId: string, eventId: string, initialQ
   return `#/datasets/${encodeURIComponent(datasetId)}/events/${encodeURIComponent(eventId)}${query ? `?${query}` : ""}`;
 }
 
-type ViewProps = { datasetId: string; initialQuery?: string; data: FindingsResponse };
-export function FindingsView({ datasetId, initialQuery = "", data }: ViewProps) {
+type ViewProps = { datasetId: string; datasetSourceType?: string; initialQuery?: string; data: FindingsResponse };
+export function FindingsView({ datasetId, datasetSourceType, initialQuery = "", data }: ViewProps) {
   if (data.dataset_id !== datasetId || data.items.some(item => item.dataset_id !== datasetId)) {
     return <p className="alert" role="alert">Unexpected dataset in findings response.</p>;
   }
@@ -84,7 +84,7 @@ export function FindingsView({ datasetId, initialQuery = "", data }: ViewProps) 
           <dt>Window end</dt><dd>{formatUtcTimestamp(finding.window_end)}</dd>
           <dt>Events</dt><dd>{finding.event_count}</dd>
           <dt>Failed attempts</dt><dd>{finding.failed_attempt_count}</dd>
-          <dt>Simulated successful logins</dt><dd>{finding.simulated_success_count}</dd>
+          <dt>{datasetSourceType === "external" ? "Successful logins" : "Simulated successful logins"}</dt><dd>{finding.simulated_success_count}</dd>
         </dl>
         {finding.simulated_success_label && <p>{finding.simulated_success_label}</p>}
         <details className="dataset-details">
@@ -95,11 +95,11 @@ export function FindingsView({ datasetId, initialQuery = "", data }: ViewProps) 
   </>;
 }
 
-type Props = { datasetId: string; datasetName?: string; initialQuery?: string; onExpired: () => void };
+type Props = { datasetId: string; datasetName?: string; datasetSourceType?: string; initialQuery?: string; onExpired: () => void };
 export function Findings(props: Props) {
   return <FindingsBrowser key={JSON.stringify([props.datasetId, props.initialQuery ?? ""])} {...props} />;
 }
-function FindingsBrowser({ datasetId, datasetName, initialQuery = "", onExpired }: Props) {
+function FindingsBrowser({ datasetId, datasetName, datasetSourceType, initialQuery = "", onExpired }: Props) {
   const [data, setData] = useState<FindingsResponse>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -126,7 +126,11 @@ function FindingsBrowser({ datasetId, datasetName, initialQuery = "", onExpired 
   try { query = findingFilters(initialQuery); } catch { invalidFilters = true; }
   return <section aria-labelledby="findings-heading">
     <h2 id="findings-heading">Security findings — {datasetName ?? datasetId}</h2>
-    <p>Findings describe detected patterns in normalized honeypot data, not confirmed real-world compromise.</p>
+    <p>
+      {datasetSourceType === "external"
+        ? "Findings describe detected patterns in external application authentication telemetry, not confirmed compromises."
+        : "Findings describe detected patterns in normalized honeypot data, not confirmed real-world compromise."}
+    </p>
     <div className="scope-banner">
       <p>Active filters: {invalidFilters ? "Invalid" : query ? Array.from(new URLSearchParams(query), ([key, value]) => `${key}: ${value}`).join(" · ") : "None"}</p>
       <a href={`#/datasets/${encodeURIComponent(datasetId)}/events${initialQuery ? `?${initialQuery}` : ""}`}>Review filters in Events</a>
@@ -136,6 +140,6 @@ function FindingsBrowser({ datasetId, datasetName, initialQuery = "", onExpired 
       <p>{invalidFilters ? "Invalid filters. Return to Events to review your filters." : error}</p>
       {!invalidFilters && <button type="button" onClick={() => setRetry(n => n + 1)}>Retry</button>}
     </div>}
-    {!loading && !error && data && <FindingsView datasetId={datasetId} initialQuery={initialQuery} data={data} />}
+    {!loading && !error && data && <FindingsView datasetId={datasetId} datasetSourceType={datasetSourceType} initialQuery={initialQuery} data={data} />}
   </section>;
 }

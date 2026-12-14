@@ -16,9 +16,14 @@ F03_WINDOW = timedelta(minutes=10)
 F03_FAILED_THRESHOLD = 3
 
 F03_TITLE = "Simulated SSH login success after repeated failures"
+EXTERNAL_F03_TITLE = "Successful authentication after repeated failures"
 
 SIMULATED_SUCCESS_LABEL = (
     "Honeypot simulated login success (no real shell or dashboard access granted)"
+)
+EXTERNAL_AUTH_SUCCESS_LABEL = (
+    "External application authentication success (suspicious sequence indicator, "
+    "not a honeypot simulation or confirmed compromise)"
 )
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
@@ -94,6 +99,35 @@ RULE_DESCRIPTIONS = tuple(
     ),
 )
 
+EXTERNAL_RULE_DESCRIPTIONS = (
+    RuleDescription(
+        "F-01",
+        "Repeated failed authentication attempts by source IP",
+        "medium",
+        f"At least {F01_THRESHOLD} failed authentication attempts from the same IP "
+        f"within {F01_WINDOW // timedelta(minutes=1)} minutes.",
+    ),
+    RuleDescription(
+        "F-02",
+        "Repeated failed authentication attempts by username",
+        "low",
+        f"At least {F02_THRESHOLD} failed authentication attempts targeting the same username "
+        f"within {F02_WINDOW // timedelta(minutes=1)} minutes.",
+    ),
+    RuleDescription(
+        "F-03",
+        EXTERNAL_F03_TITLE,
+        "high",
+        f"An external application authentication success following at least {F03_FAILED_THRESHOLD} "
+        f"failed attempts from the same IP within {F03_WINDOW // timedelta(minutes=1)} minutes "
+        "(indicator only, not a confirmed compromise).",
+    ),
+)
+
+
+def rules_for_source(source_type: str = "cowrie") -> tuple[RuleDescription, ...]:
+    return EXTERNAL_RULE_DESCRIPTIONS if source_type == "external" else RULE_DESCRIPTIONS
+
 
 @dataclass(frozen=True)
 class FindingRecord:
@@ -148,11 +182,15 @@ def _canonical_ip(value: Any) -> str | None:
         return text
 
 
-def _is_failed_login(event: NormalizedEvent) -> bool:
+def _is_failed_login(event: NormalizedEvent, source_type: str = "cowrie") -> bool:
+    if source_type == "external":
+        return event.simulated_success is False
     return event.event_type == FAILED_EVENT_TYPE and event.simulated_success is False
 
 
-def _is_simulated_success(event: NormalizedEvent) -> bool:
+def _is_simulated_success(event: NormalizedEvent, source_type: str = "cowrie") -> bool:
+    if source_type == "external":
+        return event.simulated_success is True
     return event.event_type == SUCCESS_EVENT_TYPE and event.simulated_success is True
 
 
@@ -172,9 +210,17 @@ def _detect_failure_bursts(
     dataset_id: UUID,
     grouped_failures: dict[str, list[NormalizedEvent]],
     spec: FailureBurstRule,
+    source_type: str = "cowrie",
 ) -> list[FindingRecord]:
     findings: list[FindingRecord] = []
     window_minutes = int(spec.window.total_seconds() // 60)
+    is_external = source_type == "external"
+    rule_title = (
+        f"Repeated failed authentication attempts by {'source IP' if spec.grouping_field == 'source_ip' else 'username'}"
+        if is_external
+        else spec.title
+    )
+    event_phrase = "failed authentication events" if is_external else "failed SSH login events"
 
     for grouping_value, events in grouped_failures.items():
         if len(events) < spec.threshold:
@@ -194,7 +240,7 @@ def _detect_failure_bursts(
             findings.append(
                 FindingRecord(
                     rule=spec.rule,
-                    title=spec.title,
+                    title=rule_title,
                     severity=spec.severity,
                     dataset_id=dataset_id,
                     grouping_field=spec.grouping_field,
@@ -206,7 +252,7 @@ def _detect_failure_bursts(
                     simulated_success_count=0,
                     simulated_success_label=None,
                     description=(
-                        f"Episode evidence includes {len(matched)} failed SSH login events for "
+                        f"Episode evidence includes {len(matched)} {event_phrase} for "
                         f"{spec.grouping_field} '{grouping_value}'. It combines qualifying rolling "
                         f"windows of up to {window_minutes} minutes with at least "
                         f"{spec.threshold} failures per window."
@@ -220,12 +266,14 @@ def _detect_failure_bursts(
 def _detect_success_after_failures(
     dataset_id: UUID,
     events_by_ip: dict[str, list[NormalizedEvent]],
+    source_type: str = "cowrie",
 ) -> list[FindingRecord]:
     findings: list[FindingRecord] = []
+    is_external = source_type == "external"
 
     for source_ip, events in events_by_ip.items():
-        failed = [event for event in events if _is_failed_login(event)]
-        successes = [event for event in events if _is_simulated_success(event)]
+        failed = [event for event in events if _is_failed_login(event, source_type)]
+        successes = [event for event in events if _is_simulated_success(event, source_type)]
         if len(failed) < F03_FAILED_THRESHOLD or not successes:
             continue
 
@@ -261,12 +309,33 @@ def _detect_success_after_failures(
                 window["events"].values(),
                 key=lambda event: (event.occurred_at, str(event.id)),
             )
-            failed_count = sum(1 for event in matched if _is_failed_login(event))
-            success_count = sum(1 for event in matched if _is_simulated_success(event))
+            failed_count = sum(1 for event in matched if _is_failed_login(event, source_type))
+            success_count = sum(1 for event in matched if _is_simulated_success(event, source_type))
+            window_minutes = F03_WINDOW // timedelta(minutes=1)
+            if is_external:
+                title = EXTERNAL_F03_TITLE
+                label = EXTERNAL_AUTH_SUCCESS_LABEL
+                description = (
+                    f"External authentication indicator: episode evidence includes {failed_count} "
+                    f"failed attempt(s) and {success_count} successful authentication event(s) from "
+                    f"{source_ip}. Each counted success follows at least {F03_FAILED_THRESHOLD} "
+                    f"failures within the preceding {window_minutes} minutes (indicator only, not a "
+                    "confirmed compromise)."
+                )
+            else:
+                title = F03_TITLE
+                label = SIMULATED_SUCCESS_LABEL
+                description = (
+                    f"Honeypot simulation alert: episode evidence includes {failed_count} "
+                    f"failed SSH login attempt(s) and {success_count} simulated login "
+                    f"success(es) from {source_ip}. Each counted simulated success follows "
+                    f"at least {F03_FAILED_THRESHOLD} failures within the preceding "
+                    f"{window_minutes} minutes."
+                )
             findings.append(
                 FindingRecord(
                     rule="F-03",
-                    title=F03_TITLE,
+                    title=title,
                     severity="high",
                     dataset_id=dataset_id,
                     grouping_field="source_ip",
@@ -276,21 +345,20 @@ def _detect_success_after_failures(
                     event_count=len(matched),
                     failed_attempt_count=failed_count,
                     simulated_success_count=success_count,
-                    simulated_success_label=SIMULATED_SUCCESS_LABEL,
-                    description=(
-                        f"Honeypot simulation alert: episode evidence includes {failed_count} "
-                        f"failed SSH login attempt(s) and {success_count} simulated login "
-                        f"success(es) from {source_ip}. Each counted simulated success follows "
-                        f"at least {F03_FAILED_THRESHOLD} failures within the preceding "
-                        f"{F03_WINDOW // timedelta(minutes=1)} minutes."
-                    ),
+                    simulated_success_label=label,
+                    description=description,
                     evidence_event_ids=tuple(event.id for event in matched),
                 )
             )
     return findings
 
 
-def evaluate_findings(dataset_id: UUID, events: Iterable[Any]) -> FindingsReport:
+def evaluate_findings(
+    dataset_id: UUID,
+    events: Iterable[Any],
+    *,
+    source_type: str = "cowrie",
+) -> FindingsReport:
     """Compute deduplicated, deterministic findings for a single dataset's filtered events."""
     scoped = sorted(
         (
@@ -310,17 +378,17 @@ def evaluate_findings(dataset_id: UUID, events: Iterable[Any]) -> FindingsReport
     for event in scoped:
         if event.source_ip is not None:
             events_by_ip[event.source_ip].append(event)
-            if _is_failed_login(event):
+            if _is_failed_login(event, source_type):
                 failures_by_group["source_ip"][event.source_ip].append(event)
-        if event.username is not None and _is_failed_login(event):
+        if event.username is not None and _is_failed_login(event, source_type):
             failures_by_group["username"][event.username].append(event)
 
     raw_findings: list[FindingRecord] = []
     for spec in FAILURE_BURST_RULES:
         raw_findings.extend(
-            _detect_failure_bursts(dataset_id, failures_by_group[spec.grouping_field], spec)
+            _detect_failure_bursts(dataset_id, failures_by_group[spec.grouping_field], spec, source_type)
         )
-    raw_findings.extend(_detect_success_after_failures(dataset_id, events_by_ip))
+    raw_findings.extend(_detect_success_after_failures(dataset_id, events_by_ip, source_type))
 
     # Enforce §10.2 deduplication key: (rule, dataset_id, grouping_value, window_start).
     deduplicated: dict[tuple[str, UUID, str, datetime], FindingRecord] = {}

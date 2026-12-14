@@ -276,6 +276,7 @@ export default function App() {
               initialQuery={route.initialQuery}
               datasetId={route.datasetId}
               datasetName={selectedDataset?.name}
+              datasetSourceType={selectedDataset?.source_type}
               onExpired={handleExpired}
             />
           )}
@@ -285,6 +286,7 @@ export default function App() {
               key={`events:${route.datasetId}`}
               datasetId={route.datasetId}
               datasetName={selectedDataset?.name}
+              datasetSourceType={selectedDataset?.source_type}
               initialQuery={route.initialQuery}
               onQueryChange={updateEventQuery}
               onExpired={handleExpired}
@@ -298,6 +300,7 @@ export default function App() {
               eventId={route.eventId}
               returnQuery={route.returnQuery}
               datasetName={selectedDataset?.name}
+              datasetSourceType={selectedDataset?.source_type}
               onExpired={handleExpired}
             />
           )}
@@ -317,6 +320,7 @@ export default function App() {
               key={`findings:${route.datasetId}`}
               datasetId={route.datasetId}
               datasetName={selectedDataset?.name}
+              datasetSourceType={selectedDataset?.source_type}
               initialQuery={route.initialQuery}
               onExpired={handleExpired}
             />
