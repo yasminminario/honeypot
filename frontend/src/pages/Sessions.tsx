@@ -86,14 +86,16 @@ type Props = { datasetId: string; datasetName?: string; initialQuery?: string; o
 
 export function Sessions(props: Props) {
   // Reset local selection and pending requests when the dataset changes.
-  return <SessionBrowser key={props.datasetId} {...props} />;
+  const requestedSession = new URLSearchParams(props.initialQuery).get("session") || undefined;
+  return <SessionBrowser key={JSON.stringify([props.datasetId, requestedSession])}
+    requestedSession={requestedSession} {...props} />;
 }
 
-function SessionBrowser({ datasetId, datasetName, initialQuery = "", onExpired }: Props) {
+function SessionBrowser({ datasetId, datasetName, initialQuery = "", onExpired, requestedSession }: Props & { requestedSession?: string }) {
   const [page, setPage] = useState(1);
   const [order, setOrder] = useState<EventOrder>("desc");
   const [data, setData] = useState<SessionPage>();
-  const [selected, setSelected] = useState<string>();
+  const [selected, setSelected] = useState(requestedSession);
   const [detail, setDetail] = useState<SessionDetail>();
   const [loading, setLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -134,10 +136,25 @@ function SessionBrowser({ datasetId, datasetName, initialQuery = "", onExpired }
   function changePage(next: number) { setSelected(undefined); setData(undefined); setLoading(true); setPage(next); }
   function selectSession(key: string) { if (key !== selected) { setDetail(undefined); setDetailError(""); setDetailLoading(true); setSelected(key); } }
 
+  const selectedDetails = selected !== undefined && (
+    <div>
+      <p><button type="button" onClick={() => setSelected(undefined)}>Close session details</button></p>
+      {detailLoading && <p role="status">Loading session details…</p>}
+      {detailError && <div className="alert" role="alert">
+        <p>{detailError}</p>
+        <button type="button" onClick={() => setDetailRetry((n) => n + 1)}>Retry details</button>
+      </div>}
+      {!detailLoading && !detailError && detail && (
+        <SessionTimeline datasetId={datasetId} eventQuery={initialQuery} detail={detail} />
+      )}
+    </div>
+  );
+
   return (
     <section aria-labelledby="sessions-heading">
       <h2 id="sessions-heading">Sessions — {datasetName ?? datasetId}</h2>
       <p className="muted">Session counts cover the entire selected dataset. Event filters do not restrict session aggregation.</p>
+      {requestedSession && selectedDetails}
       <label className="session-order">Session order{" "}<select value={order} onChange={(e) => { setSelected(undefined); setData(undefined); setLoading(true); setPage(1); setOrder(e.target.value as EventOrder); }}>
         <option value="desc">Newest first</option><option value="asc">Oldest first</option>
       </select></label>
@@ -160,12 +177,7 @@ function SessionBrowser({ datasetId, datasetName, initialQuery = "", onExpired }
           </tr>)}</tbody>
         </table></div>}
       </>}
-      {selected !== undefined && <div>
-        <p><button type="button" onClick={() => setSelected(undefined)}>Close session details</button></p>
-        {detailLoading && <p role="status">Loading session details…</p>}
-        {detailError && <div className="alert" role="alert"><p>{detailError}</p><button type="button" onClick={() => setDetailRetry((n) => n + 1)}>Retry details</button></div>}
-        {!detailLoading && !detailError && detail && <SessionTimeline datasetId={datasetId} eventQuery={initialQuery} detail={detail} />}
-      </div>}
+      {!requestedSession && selectedDetails}
     </section>
   );
 }

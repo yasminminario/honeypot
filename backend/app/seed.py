@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
+from random import Random
 from uuid import uuid5
 
 from sqlalchemy.dialects.postgresql import insert
@@ -7,6 +8,32 @@ from sqlalchemy.dialects.postgresql import insert
 from .dataset_sources import SYNTHETIC_DATASET_ID, initialize_source_datasets
 from .db import engine
 from .models import Event
+
+
+BEHAVIOR_DEMO_SESSIONS = 65
+
+
+def behavior_demo_events(start):
+    """Append repeatable, varied authentication sessions for the analysis demo."""
+    random = Random(621)
+    for session_index in range(BEHAVIOR_DEMO_SESSIONS):
+        session_key = f"behavior-demo-{session_index:02d}"
+        started_at = start + timedelta(days=session_index + 1, hours=random.randrange(8, 18))
+        # Put a few unusual bursts late in the series so they reach the held-out period.
+        burst = session_index >= BEHAVIOR_DEMO_SESSIONS - 5
+        failures = random.randint(64, 80) if burst else random.randint(1, 5)
+        successes = 0 if burst else random.randint(1, 3)
+        for attempt in range(failures + successes):
+            key = f"{session_key}-login-{attempt}"
+            success = attempt >= failures
+            yield dict(
+                id=uuid5(SYNTHETIC_DATASET_ID, key), dataset_id=SYNTHETIC_DATASET_ID,
+                fingerprint=sha256(key.encode()).hexdigest(), session_key=session_key,
+                occurred_at=started_at + timedelta(seconds=attempt * (0.03 if burst else 12)),
+                event_type="cowrie.login.success" if success else "cowrie.login.failed",
+                source_ip=f"198.51.100.{1 + session_index}", username="demo-operator",
+                simulated_success=success,
+            )
 
 
 def seed():
@@ -25,6 +52,7 @@ def seed():
                 event_type=f"cowrie.login.{outcome}", source_ip=f"192.0.2.{1 + (index // 8) % 12}",
                 username=("student", "labuser", "operator")[index % 3], simulated_success=success,
             ))
+        records.extend(behavior_demo_events(start))
         connection.execute(insert(Event).values(records).on_conflict_do_nothing(
             constraint="uq_event_dataset_fingerprint",
         ))
