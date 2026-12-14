@@ -39,6 +39,13 @@ export function OverviewView({
     query.set(field, value);
     return `${eventsHref}?${query}`;
   }
+  function dailyHref(date: string) {
+    const query = new URLSearchParams(initialQuery);
+    query.delete("page");
+    query.set("from", `${date}T00:00:00Z`);
+    query.set("to", `${date}T23:59:59.999999Z`);
+    return `${eventsHref}?${query}`;
+  }
   const headingLabel = datasetName ? `Overview — ${datasetName}` : "Dataset overview";
 
   if (loading) {
@@ -85,10 +92,10 @@ export function OverviewView({
         <div>
           <h2 id="overview-heading">{headingLabel}</h2>
           <p className="muted">
-            Dataset ID: <code>{datasetId}</code> · All dates shown in UTC.
+            Activity and login outcomes across the selected dataset.
           </p>
         </div>
-        <a className="button-link" href={`${eventsHref}${initialQuery ? `?${initialQuery}` : ""}`}>
+        <a className="button-link primary-action" href={`${eventsHref}${initialQuery ? `?${initialQuery}` : ""}`}>
           Browse events
         </a>
       </div>
@@ -120,36 +127,29 @@ export function OverviewView({
       </div>
 
       <div className="overview-grid">
-        <section className="panel" aria-labelledby="daily-activity-heading">
-          <h3 id="daily-activity-heading">Daily activity (UTC)</h3>
+        <section className="panel activity-panel" aria-labelledby="daily-activity-heading">
+          <div className="section-header">
+            <div>
+              <h3 id="daily-activity-heading">Daily activity (UTC)</h3>
+              <p className="muted small">Events per recorded day. Select a day to inspect its events.</p>
+            </div>
+          </div>
           {summary.daily_activity.length === 0 ? (
             <p className="empty-state">No daily activity recorded.</p>
           ) : (
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col">Date (UTC)</th>
-                  <th scope="col">Events</th>
-                  <th scope="col">Volume</th>
-                </tr>
-              </thead>
-              <tbody>
-                {summary.daily_activity.map((day) => {
-                  const pct = barPercent(day.event_count, maxDaily);
-                  return (
-                    <tr key={day.date}>
-                      <td>{formatUtcDate(day.date)}</td>
-                      <td>{day.event_count}</td>
-                      <td className="bar-cell">
-                        <div className="bar-track" aria-hidden="true">
-                          <div className="bar-fill" style={{ width: `${pct}%` }} />
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+            <ul className={`activity-chart${summary.daily_activity.length === 1 ? " single-day" : ""}`} aria-label="Daily event counts">
+              {summary.daily_activity.map((day) => (
+                <li key={day.date}>
+                  <a href={dailyHref(day.date)} className="activity-column">
+                    <strong>{day.event_count.toLocaleString("en-US")}</strong>
+                    <span className="activity-track" aria-hidden="true">
+                      <span style={{ height: `${barPercent(day.event_count, maxDaily)}%` }} />
+                    </span>
+                    <time dateTime={day.date}>{formatUtcDate(day.date)}</time>
+                  </a>
+                </li>
+              ))}
+            </ul>
           )}
         </section>
 
@@ -163,7 +163,7 @@ export function OverviewView({
                 <tr>
                   <th scope="col">Source IP</th>
                   <th scope="col">Events</th>
-                  <th scope="col">Share</th>
+                  <th scope="col">Relative volume</th>
                 </tr>
               </thead>
               <tbody>
@@ -200,7 +200,7 @@ export function OverviewView({
                 <tr>
                   <th scope="col">Username</th>
                   <th scope="col">Events</th>
-                  <th scope="col">Share</th>
+                  <th scope="col">Relative volume</th>
                 </tr>
               </thead>
               <tbody>

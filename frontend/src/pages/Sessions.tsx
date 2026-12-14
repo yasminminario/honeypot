@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, ApiError, formatUtcTimestamp, type EventOrder, type LabEvent } from "../api/client";
+import { OutcomeBadge } from "./Events";
 
 export type SessionSummary = {
   dataset_id: string;
@@ -52,7 +53,7 @@ export function sessionEventHref(datasetId: string, eventId: string, eventQuery 
 type ViewProps = { datasetId: string; eventQuery?: string; detail: SessionDetail };
 export function SessionTimeline({ datasetId, eventQuery, detail }: ViewProps) {
   return (
-    <section aria-labelledby="timeline-heading">
+    <section className="panel timeline-panel" aria-labelledby="timeline-heading">
       <h3 id="timeline-heading">Session timeline — {detail.session_key}</h3>
       <dl className="detail-list">
         <dt>Source IP</dt><dd>{detail.source_ip ?? "—"}</dd>
@@ -70,7 +71,7 @@ export function SessionTimeline({ datasetId, eventQuery, detail }: ViewProps) {
               <tr key={event.id}>
                 <td>{formatUtcTimestamp(event.occurred_at)}</td><td>{event.event_type}</td>
                 <td>{event.source_ip ?? "—"}</td><td>{event.username ?? "—"}</td>
-                <td>{event.simulated_success === null ? "—" : event.simulated_success ? "Simulated success" : "Failure"}</td>
+                <td><OutcomeBadge value={event.simulated_success} /></td>
                 <td><a href={sessionEventHref(datasetId, event.id, eventQuery)}>View event</a></td>
               </tr>
             ))}</tbody>
@@ -137,7 +138,7 @@ function SessionBrowser({ datasetId, datasetName, initialQuery = "", onExpired }
     <section aria-labelledby="sessions-heading">
       <h2 id="sessions-heading">Sessions — {datasetName ?? datasetId}</h2>
       <p className="muted">Session counts cover the entire selected dataset. Event filters do not restrict session aggregation.</p>
-      <label>Session order{" "}<select value={order} onChange={(e) => { setSelected(undefined); setData(undefined); setLoading(true); setPage(1); setOrder(e.target.value as EventOrder); }}>
+      <label className="session-order">Session order{" "}<select value={order} onChange={(e) => { setSelected(undefined); setData(undefined); setLoading(true); setPage(1); setOrder(e.target.value as EventOrder); }}>
         <option value="desc">Newest first</option><option value="asc">Oldest first</option>
       </select></label>
       {loading && <p role="status">Loading sessions…</p>}
@@ -152,7 +153,7 @@ function SessionBrowser({ datasetId, datasetName, initialQuery = "", onExpired }
         </div>
         {data.items.length === 0 ? <p className="empty-state">{data.total === 0 ? "No sessions in this dataset." : "No sessions on this page."}</p> : <div className="table-wrap"><table>
           <thead><tr><th>Session</th><th>Source IP</th><th>Started (UTC)</th><th>Ended (UTC)</th><th>Events</th><th>Failed logins</th><th>Simulated successes</th></tr></thead>
-          <tbody>{data.items.map((item) => <tr key={item.session_key}>
+          <tbody>{data.items.map((item) => <tr key={item.session_key} className={selected === item.session_key ? "selected-row" : undefined}>
             <td><button type="button" aria-pressed={selected === item.session_key} onClick={() => selectSession(item.session_key)}>{item.session_key}</button></td>
             <td>{item.source_ip ?? "—"}</td><td>{formatUtcTimestamp(item.started_at)}</td><td>{formatUtcTimestamp(item.ended_at)}</td>
             <td>{item.event_count}</td><td>{item.failed_login_count}</td><td>{item.successful_login_count}</td>

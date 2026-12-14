@@ -1,21 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { ApiError, buildEventsQuery } from "../api/client";
-import { parseInitialFilters, validateAndBuildQueryParams } from "./Events";
+import { ApiError } from "../api/client";
+import { investigationFilterQuery } from "./Events";
 
 export type ReportFormat = "csv" | "pdf";
 
 // Export all matching events, not just the current page of the Events table.
 export function reportFilters(initialQuery = ""): string {
-  const raw = new URLSearchParams(initialQuery);
-  const outcome = raw.get("simulated_success");
-  if (outcome !== null && outcome !== "" && outcome !== "true" && outcome !== "false") {
-    throw new Error("Invalid authentication outcome filter.");
-  }
-  const { draft } = parseInitialFilters(initialQuery);
-  const { params, error } = validateAndBuildQueryParams(draft, 1);
-  if (error || !params) throw new Error(error ?? "Invalid event filters.");
-  const { from, to, event_type, source_ip, username, simulated_success } = params;
-  return buildEventsQuery({ from, to, event_type, source_ip, username, simulated_success });
+  return investigationFilterQuery(initialQuery);
 }
 
 export function reportUrl(datasetId: string, format: ReportFormat, initialQuery = ""): string {
@@ -107,14 +98,26 @@ function ReportsBrowser({ datasetId, datasetName, initialQuery = "", onExpired }
   return <section aria-labelledby="reports-heading">
     <h2 id="reports-heading">Reports — {datasetName ?? datasetId}</h2>
     <p>Export normalized honeypot data for the selected dataset. Reports include all events matching the active filters, not only the current page.</p>
-    <p>Active filters: {filterError ? "Invalid" : query ? Array.from(new URLSearchParams(query), ([key, value]) => `${key}: ${value}`).join(" · ") : "None"}</p>
-    <p><a href={eventsHref}>Review filters in Events</a></p>
-    <form onSubmit={event => { event.preventDefault(); void download(); }}>
-      <label htmlFor="report-format">Report format</label>{" "}
-      <select id="report-format" value={format} disabled={busy} onChange={event => { setFormat(event.target.value === "pdf" ? "pdf" : "csv"); setError(""); setNotice(""); }}>
-        <option value="csv">CSV</option>
-        <option value="pdf">PDF</option>
-      </select>{" "}
+    <div className="scope-banner">
+      <p>Active filters: {filterError ? "Invalid" : query ? Array.from(new URLSearchParams(query), ([key, value]) => `${key}: ${value}`).join(" · ") : "None"}</p>
+      <a href={eventsHref}>Review filters in Events</a>
+    </div>
+    <form className="report-form" onSubmit={event => { event.preventDefault(); void download(); }}>
+      <fieldset disabled={busy}>
+        <legend>Report format</legend>
+        <div className="report-formats">
+          {([
+            ["csv", "CSV event data", "One row per matching event. Open in a spreadsheet or use for further analysis."],
+            ["pdf", "PDF investigation summary", "A shareable overview of the dataset, filters, counts and findings."],
+          ] as const).map(([id, title, description]) => (
+            <label key={id} className={`format-card ${format === id ? "selected" : ""}`}>
+              <input type="radio" name="report-format" value={id} checked={format === id}
+                onChange={() => { setFormat(id); setError(""); setNotice(""); }} />
+              <span><strong>{title}</strong><small>{description}</small></span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
       <button type="submit" disabled={busy || Boolean(filterError)}>{busy ? "Preparing report…" : "Download report"}</button>
     </form>
     {filterError && <p className="alert" role="alert">{filterError}</p>}
