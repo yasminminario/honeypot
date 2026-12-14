@@ -3,9 +3,6 @@ import type { Dataset } from "../api/client";
 const sourceLabels: Readonly<Record<string, string>> = {
   synthetic: "Synthetic demo",
   cowrie: "Isolated Cowrie capture",
-  legacy: "Legacy mixed data",
-  simulated: "Simulated",
-  imported: "Imported",
 };
 
 export type DatasetsProps = {
@@ -48,44 +45,42 @@ export function Datasets({
 
   return (
     <section aria-labelledby="datasets-heading">
-      <h2 id="datasets-heading">Datasets</h2>
+      <div className="page-intro">
+        <h2 id="datasets-heading">Choose a dataset</h2>
+        <p>Open a collection to explore its activity, investigate sessions, and export evidence.</p>
+      </div>
       {datasets.length === 0 ? (
-        <p className="empty-state">No datasets available.</p>
+        <div className="empty-state">
+          <h3>No datasets available</h3>
+          <p>When the lab initializes its data sources, they will appear here.</p>
+          {onRetry && <button type="button" onClick={onRetry}>Refresh datasets</button>}
+        </div>
       ) : (
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">Name</th>
-                <th scope="col">Source</th>
-                <th scope="col">Description</th>
-                <th scope="col">Dataset ID</th>
-                <th scope="col">Views</th>
-              </tr>
-            </thead>
-            <tbody>
-              {datasets.map((dataset) => {
-                const encodedId = encodeURIComponent(dataset.id);
-                return (
-                  <tr key={dataset.id}>
-                    <td>
-                      <a href={`#/datasets/${encodedId}/overview`}>{dataset.name}</a>
-                    </td>
-                    <td>{dataset.source_type ? sourceLabels[dataset.source_type] ?? dataset.source_type : "—"}</td>
-                    <td>{dataset.description ?? "—"}</td>
-                    <td>
-                      <code>{dataset.id}</code>
-                    </td>
-                    <td>
-                      <a href={`#/datasets/${encodedId}/overview`}>Overview</a>
-                      {" · "}
-                      <a href={`#/datasets/${encodedId}/events`}>Events</a>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+        <div className="dataset-grid">
+          {datasets.map((dataset) => {
+            const source = dataset.source_type;
+            const description = dataset.description || (source === "synthetic"
+              ? "Generated test events for exploring and validating CyberBee."
+              : source === "cowrie"
+                ? "SSH authentication activity collected in the isolated Cowrie lab."
+                : "Open this dataset to inspect its recorded activity.");
+            return <article className={`dataset-card ${source === "cowrie" ? "capture-card" : ""}`} key={dataset.id}>
+              <div className="dataset-card-top">
+                <span className="dataset-icon" aria-hidden="true">{source === "cowrie" ? "⇄" : "▤"}</span>
+                {source && <span className="badge">{sourceLabels[source] ?? source}</span>}
+              </div>
+              <h3>{dataset.name}</h3>
+              <p>{description}</p>
+              <a className="button-link primary-action" aria-label={`Open dataset: ${dataset.name}`}
+                href={`#/datasets/${encodeURIComponent(dataset.id)}/overview`}>
+                Open dataset <span aria-hidden="true">→</span>
+              </a>
+              <details className="dataset-details">
+                <summary>Dataset details</summary>
+                <p>Dataset ID <code>{dataset.id}</code></p>
+              </details>
+            </article>;
+          })}
         </div>
       )}
     </section>

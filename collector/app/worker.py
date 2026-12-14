@@ -4,11 +4,10 @@ from pathlib import Path
 import signal
 from threading import Event as StopEvent
 
-from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import InterfaceError, OperationalError
 
-from backend.app.dataset_sources import COWRIE_DATASET_ID, LEGACY_DATASET_ID, require_dataset_source
+from backend.app.dataset_sources import COWRIE_DATASET_ID, require_dataset_source
 from backend.app.db import engine
 from backend.app.models import Event
 
@@ -20,11 +19,6 @@ logger = logging.getLogger(__name__)
 def persist(record):
     stmt = insert(Event).values(**record).values(dataset_id=COWRIE_DATASET_ID)
     with engine().begin() as connection:
-        # The pre-routing collector used the same fingerprint. Keep legacy rows in place.
-        if connection.scalar(select(Event.id).where(
-            Event.dataset_id == LEGACY_DATASET_ID, Event.fingerprint == record["fingerprint"],
-        )) is not None:
-            return
         connection.execute(stmt.on_conflict_do_nothing(constraint="uq_event_dataset_fingerprint"))
 
 

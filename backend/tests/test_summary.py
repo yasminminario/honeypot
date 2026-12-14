@@ -62,8 +62,8 @@ def test_summary_aggregates_dataset_in_utc_and_excludes_null_groups(client):
         with Session(engine()) as db:
             db.add_all(
                 [
-                    Dataset(id=dataset_id, name="Summary fixture", source_type="simulated"),
-                    Dataset(id=other_dataset_id, name="Other fixture", source_type="simulated"),
+                    Dataset(id=dataset_id, name="Summary fixture", source_type="synthetic"),
+                    Dataset(id=other_dataset_id, name="Other fixture", source_type="synthetic"),
                 ]
             )
             db.add_all(
@@ -156,7 +156,7 @@ def test_summary_returns_explicit_empty_values_and_missing_dataset_404(client):
     dataset_id = uuid4()
     try:
         with Session(engine()) as db:
-            db.add(Dataset(id=dataset_id, name="Empty fixture", source_type="simulated"))
+            db.add(Dataset(id=dataset_id, name="Empty fixture", source_type="synthetic"))
             db.commit()
 
         response = client.get(f"{ROOT}/datasets/{dataset_id}/summary")
@@ -196,7 +196,7 @@ def test_summary_uses_one_snapshot_during_ingestion(client):
     try:
         with database_engine.begin() as connection:
             connection.execute(Dataset.__table__.insert(), {
-                "id": dataset_id, "name": "Snapshot fixture", "source_type": "simulated",
+                "id": dataset_id, "name": "Snapshot fixture", "source_type": "synthetic",
             })
 
         path = f"{ROOT}/datasets/{dataset_id}/summary"

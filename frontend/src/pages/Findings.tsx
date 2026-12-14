@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { api, ApiError, buildEventsQuery, formatUtcTimestamp } from "../api/client";
-import { parseInitialFilters, validateAndBuildQueryParams } from "./Events";
+import { api, ApiError, formatUtcTimestamp } from "../api/client";
+import { investigationFilterQuery } from "./Events";
 
 export type Finding = {
   rule: "F-01" | "F-02" | "F-03";
@@ -27,11 +27,7 @@ export type FindingsResponse = {
 
 // Findings use the event filters, but not event-list pagination or ordering.
 export function findingFilters(initialQuery = ""): string {
-  const { draft } = parseInitialFilters(initialQuery);
-  const { params, error } = validateAndBuildQueryParams(draft, 1);
-  if (error || !params) throw new Error(error ?? "Invalid event filters.");
-  const { from, to, event_type, source_ip, username, simulated_success } = params;
-  return buildEventsQuery({ from, to, event_type, source_ip, username, simulated_success });
+  return investigationFilterQuery(initialQuery);
 }
 
 export async function getFindings(datasetId: string, initialQuery = "", signal?: AbortSignal): Promise<FindingsResponse> {
@@ -55,15 +51,18 @@ export function FindingsView({ datasetId, initialQuery = "", data }: ViewProps) 
   }
   return <>
     <p role="status">{data.total} security finding(s).</p>
-    <dl className="detail-list">
-      <dt>High</dt><dd>{data.summary.by_severity.high ?? 0}</dd>
-      <dt>Medium</dt><dd>{data.summary.by_severity.medium ?? 0}</dd>
-      <dt>Low</dt><dd>{data.summary.by_severity.low ?? 0}</dd>
+    <dl className="severity-counts">
+      {(["high", "medium", "low"] as const).map(severity => <div className="card" key={severity}>
+        <dt><span className={`badge severity-${severity}`}>{severity}</span></dt>
+        <dd className="metric">{data.summary.by_severity[severity] ?? 0}</dd>
+      </div>)}
     </dl>
     {data.items.length === 0 ? <p className="empty-state">No security findings match the selected dataset and filters.</p> :
-      data.items.map((finding, i) => <article key={`${finding.rule}:${finding.grouping_value}:${finding.window_start}:${i}`}>
-        <h3>{finding.rule} — {finding.title}</h3>
-        <p><strong>Severity:</strong> {finding.severity}</p>
+      data.items.map((finding, i) => <article className={`panel finding-card finding-${finding.severity}`} key={`${finding.rule}:${finding.grouping_value}:${finding.window_start}:${i}`}>
+        <div className="section-header">
+          <h3>{finding.rule} — {finding.title}</h3>
+          <span className={`badge severity-${finding.severity}`}>{finding.severity}</span>
+        </div>
         <p>{finding.description}</p>
         <dl className="detail-list">
           <dt>{finding.grouping_field === "source_ip" ? "Source IP" : "Username"}</dt><dd>{finding.grouping_value}</dd>
@@ -74,8 +73,10 @@ export function FindingsView({ datasetId, initialQuery = "", data }: ViewProps) 
           <dt>Simulated successful logins</dt><dd>{finding.simulated_success_count}</dd>
         </dl>
         {finding.simulated_success_label && <p>{finding.simulated_success_label}</p>}
-        <h4>Evidence events ({finding.evidence_event_ids.length})</h4>
-        {finding.evidence_event_ids.length === 0 ? <p>No evidence events.</p> : <ul>{finding.evidence_event_ids.map((id, index) => <li key={`${id}:${index}`}><a href={findingEvidenceHref(datasetId, id, initialQuery)}>View evidence event {id}</a></li>)}</ul>}
+        <details className="dataset-details">
+          <summary>Evidence events ({finding.evidence_event_ids.length})</summary>
+          {finding.evidence_event_ids.length === 0 ? <p>No evidence events.</p> : <ol className="evidence-list">{finding.evidence_event_ids.map((id, index) => <li key={`${id}:${index}`}><a href={findingEvidenceHref(datasetId, id, initialQuery)}>View evidence event {index + 1}</a><code>{id}</code></li>)}</ol>}
+        </details>
       </article>)}
   </>;
 }
@@ -107,12 +108,15 @@ function FindingsBrowser({ datasetId, datasetName, initialQuery = "", onExpired 
     return () => controller.abort();
   }, [datasetId, initialQuery, retry, onExpired]);
   let query = "";
-  try { query = findingFilters(initialQuery); } catch { /* Invalid filters are handled by the request error state. */ }
+  let invalidFilters = false;
+  try { query = findingFilters(initialQuery); } catch { invalidFilters = true; }
   return <section aria-labelledby="findings-heading">
     <h2 id="findings-heading">Security findings — {datasetName ?? datasetId}</h2>
     <p>Findings describe detected patterns in normalized honeypot data, not confirmed real-world compromise.</p>
-    <p>Active filters: {query ? Array.from(new URLSearchParams(query), ([key, value]) => `${key}: ${value}`).join(" · ") : initialQuery && !query ? "None or invalid" : "None"}</p>
-    <p><a href={`#/datasets/${encodeURIComponent(datasetId)}/events${query ? `?${query}` : ""}`}>Review filters in Events</a></p>
+    <div className="scope-banner">
+      <p>Active filters: {invalidFilters ? "Invalid" : query ? Array.from(new URLSearchParams(query), ([key, value]) => `${key}: ${value}`).join(" · ") : "None"}</p>
+      <a href={`#/datasets/${encodeURIComponent(datasetId)}/events${initialQuery ? `?${initialQuery}` : ""}`}>Review filters in Events</a>
+    </div>
     {loading && <p role="status">Loading findings…</p>}
     {error && <div className="alert" role="alert"><p>{error}</p><button type="button" onClick={() => setRetry(n => n + 1)}>Retry</button></div>}
     {!loading && !error && data && <FindingsView datasetId={datasetId} initialQuery={initialQuery} data={data} />}

@@ -82,7 +82,7 @@ def test_ingestion_deduplicates_and_api_scopes_events(client):
             assert len(events) == 1
             assert events[0].details == {}
             event_id = events[0].id
-            db.add(Dataset(id=other_dataset, name="Other test dataset", source_type="simulated"))
+            db.add(Dataset(id=other_dataset, name="Other test dataset", source_type="synthetic"))
             db.flush()
             isolated_event = Event(dataset_id=other_dataset, **record)
             db.add(isolated_event)

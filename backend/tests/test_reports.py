@@ -89,17 +89,17 @@ def report_datasets():
                     {
                         "id": main_id,
                         "name": "Reports Main",
-                        "source_type": "simulated",
+                        "source_type": "synthetic",
                     },
                     {
                         "id": other_id,
                         "name": "Reports Other",
-                        "source_type": "simulated",
+                        "source_type": "synthetic",
                     },
                     {
                         "id": empty_id,
                         "name": "Reports Empty",
-                        "source_type": "simulated",
+                        "source_type": "synthetic",
                     },
                 ],
             )
@@ -609,7 +609,7 @@ def test_export_performance_10000_events(client):
                 {
                     "id": dataset_id,
                     "name": "Performance Test Dataset",
-                    "source_type": "simulated",
+                    "source_type": "synthetic",
                 },
             )
 

@@ -403,9 +403,9 @@ def db_datasets():
             db.execute(
                 Dataset.__table__.insert(),
                 [
-                    {"id": main_id, "name": "Findings Main", "source_type": "simulated"},
-                    {"id": other_id, "name": "Findings Other", "source_type": "simulated"},
-                    {"id": empty_id, "name": "Findings Empty", "source_type": "simulated"},
+                    {"id": main_id, "name": "Findings Main", "source_type": "synthetic"},
+                    {"id": other_id, "name": "Findings Other", "source_type": "synthetic"},
+                    {"id": empty_id, "name": "Findings Empty", "source_type": "synthetic"},
                 ],
             )
             db.execute(Event.__table__.insert(), rows)
