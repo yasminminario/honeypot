@@ -12,7 +12,7 @@ from sklearn.ensemble import IsolationForest
 from sqlalchemy import func, select
 
 from ..db import engine
-from ..models import Event
+from ..models import Dataset, Event
 from .findings import FAILED_EVENT_TYPE, SUCCESS_EVENT_TYPE
 
 MODEL_VERSION = "session-iforest-v1"
@@ -126,22 +126,30 @@ def assess_sessions(sessions: list[SessionBehavior], analysis_time: datetime) ->
 
 
 def load_sessions(dataset_id: UUID, analysis_time: datetime) -> list[SessionBehavior]:
-    # Aggregate only canonical authentication events and exclude sessions still active at the cutoff.
+    # Aggregate authentication events and exclude sessions still active at the cutoff.
     ended_at = func.max(Event.occurred_at)
-    query = select(
-        Event.session_key,
-        func.min(Event.occurred_at).label("started_at"),
-        ended_at.label("ended_at"),
-        func.count().filter(Event.simulated_success.is_(False)).label("failed_attempts"),
-        func.count().filter(Event.simulated_success.is_(True)).label("simulated_successes"),
-    ).where(
-        Event.dataset_id == dataset_id,
-        ((Event.event_type == FAILED_EVENT_TYPE) & Event.simulated_success.is_(False))
-        | ((Event.event_type == SUCCESS_EVENT_TYPE) & Event.simulated_success.is_(True)),
-    ).group_by(Event.session_key).having(
-        ended_at <= analysis_time - QUIET_PERIOD,
-    ).order_by(ended_at.desc(), Event.session_key).limit(MAX_SESSIONS)
     with engine().connect() as connection:
+        source_type = connection.scalar(select(Dataset.source_type).where(Dataset.id == dataset_id))
+        outcome_filter = (
+            Event.simulated_success.is_not(None)
+            if source_type == "external"
+            else (
+                ((Event.event_type == FAILED_EVENT_TYPE) & Event.simulated_success.is_(False))
+                | ((Event.event_type == SUCCESS_EVENT_TYPE) & Event.simulated_success.is_(True))
+            )
+        )
+        query = select(
+            Event.session_key,
+            func.min(Event.occurred_at).label("started_at"),
+            ended_at.label("ended_at"),
+            func.count().filter(Event.simulated_success.is_(False)).label("failed_attempts"),
+            func.count().filter(Event.simulated_success.is_(True)).label("simulated_successes"),
+        ).where(
+            Event.dataset_id == dataset_id,
+            outcome_filter,
+        ).group_by(Event.session_key).having(
+            ended_at <= analysis_time - QUIET_PERIOD,
+        ).order_by(ended_at.desc(), Event.session_key).limit(MAX_SESSIONS)
         return [SessionBehavior(**row) for row in connection.execute(query).mappings()]
 
 

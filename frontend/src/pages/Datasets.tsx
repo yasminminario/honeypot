@@ -1,8 +1,9 @@
-import type { Dataset } from "../api/client";
+import { formatUtcTimestamp, type Dataset } from "../api/client";
 
 const sourceLabels: Readonly<Record<string, string>> = {
   synthetic: "Synthetic demo",
   cowrie: "Isolated Cowrie capture",
+  external: "External app integration",
 };
 
 export type DatasetsProps = {
@@ -63,14 +64,23 @@ export function Datasets({
               ? "Generated test events for exploring and validating CyberBee."
               : source === "cowrie"
                 ? "SSH authentication activity collected in the isolated Cowrie lab."
-                : "Open this dataset to inspect its recorded activity.");
-            return <article className={`dataset-card ${source === "cowrie" ? "capture-card" : ""}`} key={dataset.id}>
+                : source === "external"
+                  ? "Authentication telemetry received from an authorized external application."
+                  : "Open this dataset to inspect its recorded activity.");
+            const icon = source === "cowrie" ? "⇄" : source === "external" ? "↗" : "▤";
+            const ingestionSummary = dataset.event_count === undefined
+              ? ""
+              : dataset.last_ingested_at
+                ? `${dataset.event_count} events · Last ingested ${formatUtcTimestamp(dataset.last_ingested_at)}`
+                : `${dataset.event_count} events · Awaiting ingestion`;
+            return <article className={`dataset-card ${source === "cowrie" || source === "external" ? "capture-card" : ""}`} key={dataset.id}>
               <div className="dataset-card-top">
-                <span className="dataset-icon" aria-hidden="true">{source === "cowrie" ? "⇄" : "▤"}</span>
+                <span className="dataset-icon" aria-hidden="true">{icon}</span>
                 {source && <span className="badge">{sourceLabels[source] ?? source}</span>}
               </div>
               <h3>{dataset.name}</h3>
               <p>{description}</p>
+              {ingestionSummary && <p className="muted small">{ingestionSummary}</p>}
               <a className="button-link primary-action" aria-label={`Open dataset: ${dataset.name}`}
                 href={`#/datasets/${encodeURIComponent(dataset.id)}/overview`}>
                 Open dataset <span aria-hidden="true">→</span>

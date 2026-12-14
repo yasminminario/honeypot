@@ -26,7 +26,9 @@ afterEach(() => {
 
 test("distinguishes simulated login outcomes from connection events", () => {
   expect(outcome(true)).toBe("Simulated success");
+  expect(outcome(true, "external")).toBe("Successful");
   expect(outcome(false)).toBe("Failed");
+  expect(outcome(false, "external")).toBe("Failed");
   expect(outcome(null)).toBe("—");
 });
 

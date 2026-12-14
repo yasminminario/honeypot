@@ -4,6 +4,8 @@ export type Dataset = {
   source_type?: string;
   description?: string | null;
   created_at?: string;
+  event_count?: number;
+  last_ingested_at?: string | null;
 };
 
 export type LabEvent = {
