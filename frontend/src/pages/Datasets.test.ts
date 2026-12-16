@@ -19,3 +19,18 @@ test("explains an empty dataset list without showing a fake dataset", () => {
   expect(html).toContain("No datasets available");
   expect(html).not.toContain("Open dataset:");
 });
+
+test("renders external integration badge and recent ingestion status", () => {
+  const html = renderToStaticMarkup(createElement(Datasets, {
+    datasets: [{
+      id: "ext-1",
+      name: "Web Portal Auth",
+      source_type: "external",
+      event_count: 14,
+      last_ingested_at: "2026-12-14T10:15:00Z",
+    }],
+  }));
+  expect(html).toContain("External app integration");
+  expect(html).toContain("14 events");
+  expect(html).toContain("2026-12-14 10:15:00 UTC");
+});

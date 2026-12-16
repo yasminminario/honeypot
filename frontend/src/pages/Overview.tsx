@@ -15,6 +15,7 @@ export function barPercent(value: number, max: number): number {
 export type OverviewViewProps = {
   datasetId: string;
   datasetName?: string;
+  datasetSourceType?: string;
   initialQuery?: string;
   summary?: DatasetSummary;
   loading: boolean;
@@ -25,6 +26,7 @@ export type OverviewViewProps = {
 export function OverviewView({
   datasetId,
   datasetName,
+  datasetSourceType,
   initialQuery = "",
   summary,
   loading,
@@ -120,9 +122,13 @@ export function OverviewView({
           <p className="metric">{summary.failed_login_count}</p>
         </article>
         <article className="card">
-          <h3>Simulated successes</h3>
+          <h3>{datasetSourceType === "external" ? "Successful logins" : "Simulated successes"}</h3>
           <p className="metric">{summary.successful_login_count}</p>
-          <p className="muted small">Controlled honeypot emulation only</p>
+          <p className="muted small">
+            {datasetSourceType === "external"
+              ? "External application authentication telemetry"
+              : "Controlled honeypot emulation only"}
+          </p>
         </article>
       </div>
 
@@ -234,11 +240,13 @@ export function OverviewView({
 export function Overview({
   datasetId,
   datasetName,
+  datasetSourceType,
   initialQuery,
   onExpired,
 }: {
   datasetId: string;
   datasetName?: string;
+  datasetSourceType?: string;
   initialQuery?: string;
   onExpired: () => void;
 }) {
@@ -285,6 +293,7 @@ export function Overview({
     <OverviewView
       datasetId={datasetId}
       datasetName={datasetName}
+      datasetSourceType={datasetSourceType}
       initialQuery={initialQuery}
       summary={summary}
       loading={loading}

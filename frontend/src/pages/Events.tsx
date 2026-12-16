@@ -35,14 +35,15 @@ export const DEFAULT_FILTER_DRAFT: FilterDraft = {
   page_size: 25,
 };
 
-export function outcome(value: boolean | null) {
+export function outcome(value: boolean | null, sourceType?: string) {
   if (value === null) return "—";
-  return value ? "Simulated success" : "Failed";
+  if (value) return sourceType === "external" ? "Successful" : "Simulated success";
+  return "Failed";
 }
 
-export function OutcomeBadge({ value }: { value: boolean | null }) {
+export function OutcomeBadge({ value, sourceType }: { value: boolean | null; sourceType?: string }) {
   const tone = value === null ? "neutral" : value ? "success" : "failure";
-  return <span className={`badge outcome-badge ${tone}`}>{value === null ? "No login outcome" : outcome(value)}</span>;
+  return <span className={`badge outcome-badge ${tone}`}>{value === null ? "No login outcome" : outcome(value, sourceType)}</span>;
 }
 
 function isValidIsoCalendarDate(ymd: string): boolean {
@@ -193,6 +194,7 @@ export function hasActiveFilters(draft: FilterDraft): boolean {
 export type EventsViewProps = {
   datasetId: string;
   datasetName?: string;
+  datasetSourceType?: string;
   draft: FilterDraft;
   appliedDraft: FilterDraft;
   pageData?: EventPage;
@@ -212,6 +214,7 @@ export type EventsViewProps = {
 export function EventsView({
   datasetId,
   datasetName,
+  datasetSourceType,
   draft,
   appliedDraft,
   pageData,
@@ -346,7 +349,7 @@ export function EventsView({
               >
                 <option value="">All outcomes</option>
                 <option value="false">Failed</option>
-                <option value="true">Simulated success</option>
+                <option value="true">{datasetSourceType === "external" ? "Successful" : "Simulated success"}</option>
               </select>
             </div>
 
@@ -478,7 +481,7 @@ export function EventsView({
                       <td>{event.event_type}</td>
                       <td>{event.source_ip ?? "—"}</td>
                       <td>{event.username ?? "—"}</td>
-                      <td><OutcomeBadge value={event.simulated_success} /></td>
+                      <td><OutcomeBadge value={event.simulated_success} sourceType={datasetSourceType} /></td>
                       <td>
                         <a
                           href={`#/datasets/${encodedId}/events/${encodeURIComponent(event.id)}${detailQuery}`}
@@ -501,12 +504,14 @@ export function EventsView({
 export function Events({
   datasetId,
   datasetName,
+  datasetSourceType,
   initialQuery = "",
   onExpired,
   onQueryChange,
 }: {
   datasetId: string;
   datasetName?: string;
+  datasetSourceType?: string;
   initialQuery?: string;
   onExpired: () => void;
   onQueryChange?: (datasetId: string, query: string) => void;
@@ -652,6 +657,7 @@ export function Events({
     <EventsView
       datasetId={datasetId}
       datasetName={datasetName}
+      datasetSourceType={datasetSourceType}
       draft={draft}
       appliedDraft={appliedDraft}
       pageData={pageData}
@@ -674,11 +680,13 @@ export function EventDetailView({
   event,
   datasetId,
   datasetName,
+  datasetSourceType,
   returnQuery,
 }: {
   event: LabEvent;
   datasetId: string;
   datasetName?: string;
+  datasetSourceType?: string;
   returnQuery?: string;
 }) {
   const encodedId = encodeURIComponent(datasetId);
@@ -710,7 +718,7 @@ export function EventDetailView({
         <dt>Username</dt>
         <dd>{event.username ?? "—"}</dd>
         <dt>Outcome</dt>
-        <dd><OutcomeBadge value={event.simulated_success} /></dd>
+        <dd><OutcomeBadge value={event.simulated_success} sourceType={datasetSourceType} /></dd>
       </dl>
       <details className="dataset-details">
         <summary>Event identifiers</summary>
@@ -727,12 +735,14 @@ export function EventDetail({
   datasetId,
   eventId,
   datasetName,
+  datasetSourceType,
   returnQuery,
   onExpired,
 }: {
   datasetId: string;
   eventId: string;
   datasetName?: string;
+  datasetSourceType?: string;
   returnQuery?: string;
   onExpired: () => void;
 }) {
@@ -803,5 +813,5 @@ export function EventDetail({
     );
   }
 
-  return <EventDetailView event={event} datasetId={datasetId} datasetName={datasetName} returnQuery={returnQuery} />;
+  return <EventDetailView event={event} datasetId={datasetId} datasetName={datasetName} datasetSourceType={datasetSourceType} returnQuery={returnQuery} />;
 }

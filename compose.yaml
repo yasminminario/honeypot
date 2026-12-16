@@ -40,6 +40,7 @@ services:
       DEMO_PASSWORD_HASH: ${DEMO_PASSWORD_HASH:?Run python scripts/setup.py first}
       SESSION_SIGNING_KEY: ${SESSION_SIGNING_KEY:?Run python scripts/setup.py first}
       ALLOWED_ORIGINS: http://localhost:${FRONTEND_PORT:-5173},http://localhost:${API_PORT:-8000}
+      INTEGRATION_CLIENTS_JSON: ${INTEGRATION_CLIENTS_JSON:-}
     command: ["uvicorn", "backend.app.main:app", "--host", "0.0.0.0", "--port", "8000"]
     ports: ["127.0.0.1:${API_PORT:-8000}:8000"]
     depends_on:

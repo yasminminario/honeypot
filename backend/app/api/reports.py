@@ -61,7 +61,7 @@ def export_report(
         content = generate_csv(events)
         media_type = "text/csv; charset=utf-8"
     else:
-        findings = select_findings(db, dataset_id, filters)
+        findings = select_findings(db, dataset_id, filters, source_type=dataset.source_type)
         content = generate_pdf(dataset, events, filters, findings, analysis_jobs.get(dataset_id))
         media_type = "application/pdf"
 
