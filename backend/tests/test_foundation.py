@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from backend.app.dataset_sources import COWRIE_DATASET_ID, SYNTHETIC_DATASET_ID
 from backend.app.db import engine
 from backend.app.main import app
-from backend.app.models import Dataset, Event
+from backend.app.models import Dataset, Event, SessionBehaviorLabel
 from backend.app.seed import seed
 from collector.app.normalize import normalize
 from collector.app.worker import persist
@@ -54,12 +54,19 @@ def test_health_and_authentication(client):
 
 
 def test_schema_and_idempotent_seed():
-    assert set(inspect(engine()).get_table_names()) == {"alembic_version", "datasets", "events"}
+    assert set(inspect(engine()).get_table_names()) == {
+        "alembic_version", "datasets", "events", "session_behavior_labels",
+    }
     with Session(engine()) as db:
         statement = select(func.count()).select_from(Event).where(
             Event.dataset_id == SYNTHETIC_DATASET_ID, Event.session_key.like("synthetic-%"),
         )
         assert db.scalar(statement) == 120
+        assert db.scalar(
+            select(func.count()).select_from(SessionBehaviorLabel).where(
+                SessionBehaviorLabel.dataset_id == SYNTHETIC_DATASET_ID,
+            )
+        ) == 65
         seed()
         assert db.scalar(statement) == 120
         with pytest.raises(IntegrityError):

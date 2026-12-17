@@ -47,3 +47,29 @@ class Event(Base):
         Index("ix_event_session", dataset_id, session_key),
         Index("ix_event_ip_time", dataset_id, source_ip, occurred_at.desc()),
     )
+
+
+class SessionBehaviorLabel(Base):
+    """One explicit annotation per dataset/session, never derived from predictions."""
+
+    __tablename__ = "session_behavior_labels"
+    __table_args__ = (
+        CheckConstraint(
+            "label IN ('anomalous', 'not_anomalous', 'unlabeled')",
+            name="ck_session_behavior_label",
+        ),
+        CheckConstraint(
+            "label_source IN ('operator', 'synthetic_fixture')",
+            name="ck_session_behavior_label_source",
+        ),
+    )
+
+    dataset_id: Mapped[UUID] = mapped_column(
+        ForeignKey("datasets.id", ondelete="CASCADE"), primary_key=True,
+    )
+    session_key: Mapped[str] = mapped_column(String(128), primary_key=True)
+    label: Mapped[str] = mapped_column(String(20), nullable=False, server_default=text("'unlabeled'"))
+    label_source: Mapped[str] = mapped_column(String(20), nullable=False, server_default=text("'operator'"))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now(),
+    )
