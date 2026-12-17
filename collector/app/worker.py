@@ -4,12 +4,11 @@ from pathlib import Path
 import signal
 from threading import Event as StopEvent
 
-from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import InterfaceError, OperationalError
 
 from backend.app.dataset_sources import COWRIE_DATASET_ID, require_dataset_source
 from backend.app.db import engine
-from backend.app.models import Event
+from backend.app.services.event_persistence import insert_event_once
 
 from .normalize import normalize
 
@@ -17,9 +16,8 @@ logger = logging.getLogger(__name__)
 
 
 def persist(record):
-    stmt = insert(Event).values(**record).values(dataset_id=COWRIE_DATASET_ID)
     with engine().begin() as connection:
-        connection.execute(stmt.on_conflict_do_nothing(constraint="uq_event_dataset_fingerprint"))
+        connection.execute(insert_event_once(COWRIE_DATASET_ID, record))
 
 
 def follow(path: Path, stop: StopEvent):

@@ -43,3 +43,13 @@ def test_normalization_keeps_only_safe_fields():
 ])
 def test_bad_records_are_skipped(line):
     assert normalize(line) is None
+
+
+@pytest.mark.parametrize("event_type", ["cowrie.session.connect", "cowrie.session.closed"])
+def test_connection_lifecycle_preserves_identifier_without_login_outcome(event_type):
+    record = normalize(raw_record(eventid=event_type))
+    assert record["event_type"] == event_type
+    assert record["session_key"] == "synthetic-session"
+    assert record["simulated_success"] is None
+    assert record["username"] is None
+    assert record["fingerprint"] != normalize(raw_record())["fingerprint"]

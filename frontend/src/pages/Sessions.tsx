@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { SessionAssessment } from "./SessionAssessment";
 import { api, ApiError, formatUtcTimestamp, type EventOrder, type LabEvent } from "../api/client";
 import { OutcomeBadge } from "./Events";
 
@@ -145,7 +146,10 @@ function SessionBrowser({ datasetId, datasetName, initialQuery = "", onExpired, 
         <button type="button" onClick={() => setDetailRetry((n) => n + 1)}>Retry details</button>
       </div>}
       {!detailLoading && !detailError && detail && (
-        <SessionTimeline datasetId={datasetId} eventQuery={initialQuery} detail={detail} />
+        <>
+          <SessionAssessment key={detail.session_key} datasetId={datasetId} sessionKey={detail.session_key} onExpired={onExpired} />
+          <SessionTimeline datasetId={datasetId} eventQuery={initialQuery} detail={detail} />
+        </>
       )}
     </div>
   );

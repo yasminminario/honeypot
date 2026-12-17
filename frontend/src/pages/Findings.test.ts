@@ -40,6 +40,14 @@ describe("Findings", () => {
     const html = renderToStaticMarkup(createElement(FindingsView, { datasetId: "ds-1", data }));
     expect(html).toContain("Synthetic finding"); expect(html).toContain("Honeypot simulated login success"); expect(html).toContain("#/datasets/ds-1/events/evt-2"); expect(html).toContain("Failed attempts");
   });
+  test("links every session associated with a multi-session finding", () => {
+    const html = renderToStaticMarkup(createElement(FindingsView, { datasetId: "ds-1", data: {
+      ...data, items: [{ ...data.items[0], evidence_session_keys: ["first/session", "second session"] }],
+    } }));
+    expect(html).toContain("Sessions for AI assessment (2)");
+    expect(html).toContain("#/datasets/ds-1/sessions?session=first%2Fsession");
+    expect(html).toContain("#/datasets/ds-1/sessions?session=second+session");
+  });
   test("shows the backend rule guide and evidence selection semantics", () => {
     const html = renderToStaticMarkup(createElement(FindingsView, {
       datasetId: "ds-1",

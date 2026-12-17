@@ -218,7 +218,6 @@ erDiagram
     }
 ```
 
-![Database ER Diagram](img/database-er-diagram.png)
 
 ### 7.2 Data Dictionary and SQL Constraints
 

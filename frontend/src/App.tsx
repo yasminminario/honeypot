@@ -173,12 +173,12 @@ export default function App() {
     ["events", "Events", "≡"],
     ["sessions", "Sessions", "⇄"],
     ["findings", "Findings", "◇"],
-    ["analysis", "AI Analysis", "∿"],
     ["reports", "Reports", "⇩"],
   ] as const;
   const currentView = route.kind === "event-detail" ? "events" : route.kind;
   const currentLabel = route.kind === "event-detail"
     ? "Event detail"
+    : route.kind === "analysis" ? "Dataset AI evaluation"
     : views.find(([id]) => id === currentView)?.[1];
   const datasetLabel = selectedDataset?.name ?? (datasetsLoading ? "Loading dataset…" : "Selected dataset");
 
