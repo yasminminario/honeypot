@@ -115,7 +115,10 @@ def report_table(rows, widths, body):
 
 
 def matching_anomalies(events, analysis: Analysis):
-    candidates = {item.session_key: item for item in analysis.items}
+    candidates = {
+        item.session_key: item for item in analysis.items
+        if item.prediction == "anomalous"
+    }
     matching_keys = set()
     for event in events:
         candidate = candidates.get(event.session_key)
@@ -258,33 +261,34 @@ def generate_pdf(dataset, events, filters, findings, analysis: Analysis | None =
         matching = matching_anomalies(events, analysis)
         story.extend([
             paragraph("AI Analysis", section),
-            paragraph(f"Model: Isolation Forest | {analysis.model_version}"),
+            paragraph(f"Model: Random Forest classifier | {analysis.model_version}"),
             paragraph(f"Analysis snapshot (UTC): {format_filter_value(analysis.analysis_time)}"),
             paragraph(
                 f"Sessions scored in the snapshot: {analysis.scored_sessions} | "
-                f"Sessions flagged in the snapshot: {analysis.anomaly_count}"
+                f"Predicted anomalous: {analysis.anomaly_count} | "
+                f"Predicted not anomalous: {analysis.non_anomaly_count}"
             ),
             paragraph(
-                "A flagged session is included when an event within its analyzed time span matches all "
-                "report filters. Scores describe the full analyzed session relative to its baseline. "
-                "They do not represent attack probabilities."
+                "A predicted-anomalous session is included when an event within its analyzed time span "
+                "matches all report filters. Predictions are triage signals, not confirmed attacks."
             ),
         ])
-        if len(analysis.items) < analysis.anomaly_count:
+        visible_anomalies = sum(item.prediction == "anomalous" for item in analysis.items)
+        if visible_anomalies < analysis.anomaly_count:
             story.append(paragraph(
-                f"The snapshot retained the {len(analysis.items)} highest-scoring flagged sessions "
-                "for review. Matching is limited to that set."
+                f"The snapshot retained {visible_anomalies} predicted-anomalous sessions for review. "
+                "Matching is limited to that set."
             ))
         if not matching:
             story.append(paragraph("No available flagged sessions match the selected filters."))
         else:
             success_ratio_label = "success rate" if is_external else "simulated success"
             story.append(report_table(
-                [("Session / authentication span (UTC)", "Score", "Behavior")] + [
+                [("Session / authentication span (UTC)", "Classification", "Behavior")] + [
                     (
                         f"{item.session_key} | {format_filter_value(item.started_at)} to "
                         f"{format_filter_value(item.ended_at)}",
-                        f"{item.score:.3f}",
+                        "Anomalous",
                         f"{item.features.failed_attempts} failures | "
                         f"{item.features.success_ratio:.0%} {success_ratio_label} | "
                         f"{item.features.attempts_per_minute:.1f} attempts/min",

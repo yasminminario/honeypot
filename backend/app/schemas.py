@@ -85,6 +85,30 @@ class DatasetResponse(BaseModel):
     last_ingested_at: datetime | None = None
 
 
+class SessionBehaviorLabelIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    session_key: str = Field(min_length=1, max_length=128)
+    label: Literal["anomalous", "not_anomalous", "unlabeled"]
+
+    @field_validator("session_key")
+    @classmethod
+    def validate_session_key(cls, value: str) -> str:
+        if not value.strip() or any(ord(char) < 32 or ord(char) == 127 for char in value):
+            raise ValueError("session_key must be nonblank and contain no control characters")
+        return value
+
+
+class SessionBehaviorLabelResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    dataset_id: UUID
+    session_key: str
+    label: Literal["anomalous", "not_anomalous", "unlabeled"]
+    label_source: Literal["operator", "synthetic_fixture"]
+    updated_at: datetime
+
+
 class EventResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

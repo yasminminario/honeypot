@@ -1,19 +1,22 @@
 from datetime import datetime, timedelta, timezone
+from math import log1p
 import random
 from threading import Event as ThreadEvent
 from time import monotonic, sleep
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
+import pytest
 from sqlalchemy import delete
+from sqlalchemy.exc import IntegrityError
 
 from backend.app.auth import signer
 from backend.app.config import COOKIE
 from backend.app.dataset_sources import SYNTHETIC_DATASET_ID
 from backend.app.db import engine
 from backend.app.main import app
-from backend.app.models import Dataset, Event
-from backend.app.seed import BEHAVIOR_DEMO_SESSIONS, seed
+from backend.app.models import Dataset, Event, SessionBehaviorLabel
+from backend.app.seed import BEHAVIOR_DEMO_ANOMALIES, BEHAVIOR_DEMO_SESSIONS, seed
 from backend.app.services import anomalies
 
 BASE = datetime(2026, 1, 1, 9, tzinfo=timezone.utc)
@@ -29,30 +32,47 @@ def independent_sessions():
 
     baseline_random = random.Random(901)
     heldout_random = random.Random(418)
-    training = [ordinary(baseline_random, index) for index in range(60)]
+    training = [ordinary(baseline_random, index) for index in range(50)]
+    for index in range(50, 60):
+        start = BASE + timedelta(days=index)
+        training.append(anomalies.SessionBehavior(
+            f"known-burst-{index}", start, start + timedelta(milliseconds=60),
+            60 + index % 7, 0,
+        ))
     held_out = [ordinary(heldout_random, index) for index in range(60, 70)]
     for index in range(70, 75):
         start = BASE + timedelta(days=index)
         held_out.append(anomalies.SessionBehavior(
-            f"burst-{index}", start, start + timedelta(seconds=2), 80 + index, 0,
+            f"burst-{index}", start, start + timedelta(milliseconds=60), 60 + index % 7, 0,
         ))
     return training + held_out
 
 
-def test_isolation_forest_evaluates_independent_labeled_holdout():
+def independent_labels():
+    return {
+        f"ordinary-{index}": "not_anomalous" for index in range(50)
+    } | {
+        f"known-burst-{index}": "anomalous" for index in range(50, 60)
+    }
+
+
+def test_supervised_classifier_uses_labeled_sessions_and_detects_millisecond_bursts():
     sessions = independent_sessions()
-    result = anomalies.assess_sessions(sessions, BASE)
-    assert result == anomalies.assess_sessions(list(reversed(sessions)), BASE)
+    labels = independent_labels()
+    result = anomalies.assess_sessions(sessions, labels, BASE)
+    assert result == anomalies.assess_sessions(list(reversed(sessions)), labels, BASE)
     assert (result.status, result.training_sessions, result.scored_sessions) == ("ready", 60, 15)
-    flagged = {item.session_key for item in result.items}
+    assert (result.training_anomalous_sessions, result.training_non_anomalous_sessions) == (10, 50)
+    assert result.model_version == "session-rf-v1"
+    predicted = {item.session_key: item.prediction for item in result.items}
     expected = {session.session_key for session in sessions if session.session_key.startswith("burst-")}
-    true_positives = len(expected & flagged)
-    false_positives = len(flagged - expected)
-    print(f"Synthetic holdout: {true_positives}/5 unusual bursts, {false_positives}/10 ordinary sessions flagged")
-    assert true_positives == 5
-    assert false_positives <= 3
-    assert all(item.score > 0 for item in result.items)
-    assert not any(session.session_key in flagged for session in sessions[:60])
+    assert {key for key, label in predicted.items() if label == "anomalous"} == expected
+    assert not (set(predicted) & set(labels))
+    dedicated = next(row for row in sessions if row.session_key == "burst-74")
+    assert dedicated.failed_attempts == 64
+    assert dedicated.features.duration_seconds == 0.06
+    assert round(dedicated.features.attempts_per_minute) == 64_000
+    assert predicted[dedicated.session_key] == "anomalous"
 
 
 def test_seed_supports_analysis_and_reruns_without_duplicate_sessions():
@@ -61,25 +81,65 @@ def test_seed_supports_analysis_and_reruns_without_duplicate_sessions():
     seed()
     assert anomalies.load_sessions(SYNTHETIC_DATASET_ID, now) == first
     assert len(first) == 15 + BEHAVIOR_DEMO_SESSIONS
-    result = anomalies.assess_sessions(first, now)
-    assert (result.status, result.training_sessions, result.scored_sessions) == ("ready", 64, 16)
-    expected = {f"behavior-demo-{index:02d}" for index in range(BEHAVIOR_DEMO_SESSIONS - 5, BEHAVIOR_DEMO_SESSIONS)}
-    assert expected <= {item.session_key for item in result.items}
+    labels = anomalies.load_labels(SYNTHETIC_DATASET_ID)
+    assert len(labels) == BEHAVIOR_DEMO_SESSIONS
+    assert sum(value == "anomalous" for value in labels.values()) == BEHAVIOR_DEMO_ANOMALIES
+    assert set(labels.values()) == {"anomalous", "not_anomalous"}
+    result = anomalies.assess_sessions(first, labels, now)
+    assert (result.status, result.training_sessions, result.scored_sessions) == ("ready", 65, 15)
+    assert (result.training_anomalous_sessions, result.training_non_anomalous_sessions) == (10, 55)
+    expected = {f"behavior-demo-{index:02d}" for index in range(BEHAVIOR_DEMO_SESSIONS - BEHAVIOR_DEMO_ANOMALIES, BEHAVIOR_DEMO_SESSIONS)}
+    assert not (expected & {item.session_key for item in result.items})
 
 
-def test_rejects_small_constant_and_overlapping_baselines():
+def test_rejects_insufficient_and_unknown_labels():
     sessions = independent_sessions()
-    assert anomalies.assess_sessions(sessions[:15], BASE).status == "insufficient_data"
-    constant = [
-        anomalies.SessionBehavior(str(day), BASE + timedelta(days=day), BASE + timedelta(days=day), 1, 0)
-        for day in range(40)
+    assert anomalies.assess_sessions(sessions, {}, BASE).status == "insufficient_data"
+    too_few = {f"ordinary-{index}": "not_anomalous" for index in range(30)}
+    assert anomalies.assess_sessions(sessions, too_few, BASE).status == "insufficient_data"
+    try:
+        anomalies.assess_sessions(sessions, {"ordinary-0": "mystery"}, BASE)
+    except ValueError as error:
+        assert "Unknown session labels" in str(error)
+    else:
+        raise AssertionError("Unknown labels must not enter supervised training")
+
+
+def test_millisecond_attempt_rate_matches_observed_span_and_preserves_old_baseline():
+    started = BASE
+    session = anomalies.SessionBehavior(
+        "sixty-six-in-sixty-ms", started, started + timedelta(milliseconds=60), 66, 0,
+    )
+    assert session.features.attempts_per_minute == pytest.approx(66_000)
+    assert session.vector()[3] == pytest.approx(log1p(66_000))
+    assert session.isolation_forest_vector()[3] == pytest.approx(log1p(3_960))
+
+
+def test_isolation_forest_cutoff_can_treat_repeated_bursts_as_normal():
+    generator = random.Random(901)
+    training = [
+        anomalies.SessionBehavior(
+            f"ordinary-{index}", BASE + timedelta(days=index),
+            BASE + timedelta(days=index, seconds=generator.randint(18, 90)),
+            generator.randint(1, 5), generator.randint(1, 3),
+        )
+        for index in range(60)
     ]
-    assert anomalies.assess_sessions(constant, BASE).status == "insufficient_data"
-    overlapping = [
-        anomalies.SessionBehavior(row.session_key, BASE, row.ended_at, row.failed_attempts, row.simulated_successes)
-        for row in sessions
-    ]
-    assert anomalies.assess_sessions(overlapping, BASE).training_sessions == 0
+    training.extend(
+        anomalies.SessionBehavior(
+            f"known-burst-{index}", BASE + timedelta(days=100 + index),
+            BASE + timedelta(days=100 + index, milliseconds=60), 60 + index, 0,
+        )
+        for index in range(10)
+    )
+    target_start = BASE + timedelta(days=120)
+    target = anomalies.SessionBehavior(
+        "target-burst", target_start, target_start + timedelta(milliseconds=60), 66, 0,
+    )
+
+    baseline = anomalies.fit_baseline(training)
+    assert baseline is not None
+    assert anomalies.score_sessions(baseline, [target])[0].score <= 0
 
 
 def test_session_aggregation_isolated_and_requires_quiet_period():
@@ -111,6 +171,73 @@ def test_session_aggregation_isolated_and_requires_quiet_period():
             connection.execute(delete(Dataset).where(Dataset.id.in_(identities)))
 
 
+def test_session_labels_are_dataset_scoped_validated_and_updatable(monkeypatch):
+    identities = [uuid4(), uuid4()]
+    origin = "http://localhost:8000"
+    monkeypatch.setenv("DEMO_USERNAME", "operator")
+    monkeypatch.setenv("SESSION_SIGNING_KEY", "synthetic-label-tests")
+    monkeypatch.setenv("ALLOWED_ORIGINS", origin)
+    rows = []
+    for dataset_id in identities:
+        event_id = uuid4()
+        rows.append(dict(
+            id=event_id, dataset_id=dataset_id, session_key="shared-session",
+            fingerprint=event_id.hex * 2, occurred_at=BASE,
+            event_type="cowrie.login.failed", simulated_success=False,
+        ))
+    with engine().begin() as connection:
+        connection.execute(Dataset.__table__.insert(), [
+            {"id": dataset_id, "name": "Label test", "source_type": "synthetic"}
+            for dataset_id in identities
+        ])
+        connection.execute(Event.__table__.insert(), rows)
+
+    url, other = (f"/api/v1/datasets/{dataset_id}/anomalies/labels" for dataset_id in identities)
+    try:
+        with TestClient(app, base_url=origin) as client:
+            client.cookies.set(COOKIE, signer().dumps("operator"))
+            assert client.get(url).json() == []
+            headers = {"origin": origin}
+            labelled = client.put(
+                url, headers=headers,
+                json={"session_key": "shared-session", "label": "anomalous"},
+            )
+            assert labelled.status_code == 200
+            assert labelled.json()["label_source"] == "operator"
+            updated = client.put(
+                url, headers=headers,
+                json={"session_key": "shared-session", "label": "not_anomalous"},
+            )
+            assert updated.status_code == 200
+            assert updated.json()["label"] == "not_anomalous"
+            assert len(client.get(url).json()) == 1
+            assert client.get(other).json() == []
+            assert client.put(
+                url, headers=headers,
+                json={"session_key": "shared-session", "label": "mystery"},
+            ).status_code == 422
+            assert client.put(
+                url, headers=headers,
+                json={"session_key": "unknown", "label": "unlabeled"},
+            ).status_code == 404
+            unlabeled = client.put(
+                url, headers=headers,
+                json={"session_key": "shared-session", "label": "unlabeled"},
+            )
+            assert unlabeled.status_code == 200
+            assert unlabeled.json()["label"] == "unlabeled"
+
+        with pytest.raises(IntegrityError):
+            with engine().begin() as connection:
+                connection.execute(SessionBehaviorLabel.__table__.insert(), {
+                    "dataset_id": identities[0], "session_key": "shared-session",
+                    "label": "unknown", "label_source": "operator",
+                })
+    finally:
+        with engine().begin() as connection:
+            connection.execute(delete(Dataset).where(Dataset.id.in_(identities)))
+
+
 def test_analysis_api_authorizes_background_job_and_keeps_other_dataset_idle(monkeypatch):
     identities = [uuid4(), uuid4()]
     origin = "http://localhost:8000"
@@ -127,6 +254,7 @@ def test_analysis_api_authorizes_background_job_and_keeps_other_dataset_idle(mon
         return independent_sessions()
 
     monkeypatch.setattr(anomalies, "load_sessions", load)
+    monkeypatch.setattr(anomalies, "load_labels", lambda _: independent_labels())
     with engine().begin() as connection:
         connection.execute(Dataset.__table__.insert(), [
             {"id": dataset_id, "name": "Test analysis", "source_type": "synthetic"}
@@ -149,6 +277,11 @@ def test_analysis_api_authorizes_background_job_and_keeps_other_dataset_idle(mon
             while (data := client.get(url).json())["status"] == "training" and monotonic() < deadline:
                 sleep(.02)
             assert data["status"] == "ready" and data["items"]
+            assert data["training_anomalous_sessions"] == 10
+            assert data["training_non_anomalous_sessions"] == 50
+            assert data["anomaly_count"] == 5
+            assert data["non_anomaly_count"] == 10
+            assert {item["prediction"] for item in data["items"]} == {"anomalous", "not_anomalous"}
             assert client.get(url).json() == data
             assert calls == [identities[0]]
     finally:

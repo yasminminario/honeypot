@@ -7,10 +7,11 @@ from sqlalchemy.dialects.postgresql import insert
 
 from .dataset_sources import SYNTHETIC_DATASET_ID, initialize_source_datasets
 from .db import engine
-from .models import Event
+from .models import Event, SessionBehaviorLabel
 
 
 BEHAVIOR_DEMO_SESSIONS = 65
+BEHAVIOR_DEMO_ANOMALIES = 10
 
 
 def behavior_demo_events(start):
@@ -19,8 +20,8 @@ def behavior_demo_events(start):
     for session_index in range(BEHAVIOR_DEMO_SESSIONS):
         session_key = f"behavior-demo-{session_index:02d}"
         started_at = start + timedelta(days=session_index + 1, hours=random.randrange(8, 18))
-        # Put a few unusual bursts late in the series so they reach the held-out period.
-        burst = session_index >= BEHAVIOR_DEMO_SESSIONS - 5
+        # Keep labeled examples from both classes before later demo sessions.
+        burst = session_index >= BEHAVIOR_DEMO_SESSIONS - BEHAVIOR_DEMO_ANOMALIES
         failures = random.randint(64, 80) if burst else random.randint(1, 5)
         successes = 0 if burst else random.randint(1, 3)
         for attempt in range(failures + successes):
@@ -55,6 +56,22 @@ def seed():
         records.extend(behavior_demo_events(start))
         connection.execute(insert(Event).values(records).on_conflict_do_nothing(
             constraint="uq_event_dataset_fingerprint",
+        ))
+        labels = [
+            {
+                "dataset_id": SYNTHETIC_DATASET_ID,
+                "session_key": f"behavior-demo-{index:02d}",
+                "label": (
+                    "anomalous"
+                    if index >= BEHAVIOR_DEMO_SESSIONS - BEHAVIOR_DEMO_ANOMALIES
+                    else "not_anomalous"
+                ),
+                "label_source": "synthetic_fixture",
+            }
+            for index in range(BEHAVIOR_DEMO_SESSIONS)
+        ]
+        connection.execute(insert(SessionBehaviorLabel).values(labels).on_conflict_do_nothing(
+            index_elements=["dataset_id", "session_key"],
         ))
     print("Synthetic and Cowrie datasets ready.")
 

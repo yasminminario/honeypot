@@ -2,7 +2,7 @@
 
 ## 1. Introduction and Implemented Software Solution
 
-CyberBee is a cybersecurity teaching, training, and authentication-telemetry investigation platform built around isolated ingestion, strict secret sanitization, deterministic detection rules, unsupervised behavioral anomaly detection, and on-demand reporting. Its primary users are ECE students, instructors, and enterprise security trainees studying authentication attack patterns in controlled environments, as well as operators inspecting authentication telemetry from approved external applications.
+CyberBee is a cybersecurity teaching, training, and authentication-telemetry investigation platform built around isolated ingestion, strict secret sanitization, deterministic detection rules, supervised session classification, and on-demand reporting. Its primary users are ECE students, instructors, and enterprise security trainees studying authentication patterns in controlled environments, as well as operators inspecting telemetry from approved external applications.
 
 The implemented system supports three dataset provenance paths (`synthetic`, `cowrie`, and `external`):
 
@@ -10,7 +10,7 @@ The implemented system supports three dataset provenance paths (`synthetic`, `co
 - **Deterministic Synthetic Lab Fixtures (Core):** Database initialization seeds repeatable sessions into the `synthetic` dataset for classroom labs, rule testing, and behavioral analysis demonstrations.
 - **External Authentication Event Integration (Implemented Optional Extension):** Authorized external applications and web portals can push normalized authentication events over HTTP/JSON to dedicated `/api/v1/integrations/auth-events` endpoints using per-source Bearer tokens, routing each integration into an isolated `external` dataset.
 
-Across all datasets, authorized operators inspect UTC-normalized timelines, apply multi-attribute filters, review aggregated sessions, evaluate three deterministic rule-based findings (`F-01`–`F-03`), run the **mandatory AI Anomaly Detection module** (`session-iforest-v1` using scikit-learn `IsolationForest`), and export filtered CSV and PDF investigation reports.
+Across all datasets, authorized operators inspect UTC-normalized timelines, apply multi-attribute filters, review aggregated sessions, assign per-session training labels, evaluate three deterministic rule-based findings (`F-01`–`F-03`), run the supervised **AI Classification module** (`session-rf-v1` using scikit-learn `RandomForestClassifier`), and export filtered CSV and PDF investigation reports.
 
 ---
 
@@ -24,7 +24,7 @@ Across all datasets, authorized operators inspect UTC-normalized timelines, appl
 | **FR-02** | Search, sort, and filter dataset events by inclusive UTC time range (`from`, `to`), `event_type`, `source_ip`, `username`, and outcome (`simulated_success`), with stable pagination (`page`, `page_size`, `order`) and dataset-scoped event detail lookup. | Core / Mandatory | API and frontend unit tests (`test_event_filters.py`, `Events.test.ts`). |
 | **FR-03** | Compute dataset-level overview summaries (event/session/outcome counts, UTC daily activity, top usernames, top source IPs) and aggregate events into chronological session timelines (`session_key`) with drill-down inspection. | Core / Mandatory | API and frontend unit tests (`test_summary.py`, `test_sessions.py`, `Overview.test.ts`, `Sessions.test.ts`). |
 | **FR-04** | Evaluate deterministic security rules (`F-01`, `F-02`, `F-03`) over dataset events with evidence event IDs, episode deduplication, source-aware descriptions (`cowrie`/`synthetic` vs `external`), and filter intersection semantics. | Core / Mandatory | Unit and API tests (`test_findings.py`, `Findings.test.ts`). |
-| **FR-05** | Train and execute unsupervised session-level behavioral anomaly detection (`session-iforest-v1`, Isolation Forest) per dataset via explicit background jobs, scoring held-out sessions on anonymized behavioral features and linking flagged sessions to timelines. | Core / Mandatory | Unit, database isolation, and API job tests (`test_anomalies.py`, `Analysis.test.ts`). |
+| **FR-05** | Store one explicit label per `(dataset_id, session_key)`; train a supervised session-level classifier on labeled sessions, classify only unlabeled sessions per dataset, and link results to timelines. | Core / Mandatory | Unit, migration, label isolation, temporal/group split, burst, and API tests (`test_anomalies.py`, `test_session_assessment.py`, `Analysis.test.ts`). |
 | **FR-06** | Generate on-demand CSV (with spreadsheet formula escaping) and PDF investigation reports (including active filters, event statistics, matching findings, and any completed AI analysis snapshot) scoped to active filters. | Core / Mandatory | Unit, API, PDF-extraction, and 10,000-row benchmark tests (`test_reports.py`, `Reports.test.ts`). |
 | **FR-07** | Ingest single or batched (up to 100) authentication events from approved external applications over HTTP/JSON with Bearer token authentication, source-bound dataset isolation (`external`), payload/rate limits, and secret-key rejection. | Optional Extension (Implemented) | Integration API, security, and end-to-end compatibility tests (`test_integrations.py`, `Datasets.test.ts`). |
 
@@ -36,7 +36,7 @@ Across all datasets, authorized operators inspect UTC-normalized timelines, appl
 2. Review **Overview** metrics, UTC daily activity, and top usernames/source IPs; drill down into **Events**.
 3. Filter events by UTC time window, event type, source IP, username, or outcome, and inspect individual event details.
 4. Open **Sessions** to examine the chronological sequence of attempts within a `session_key`.
-5. Review **Findings** (`F-01`–`F-03`) and trigger **AI Analysis** (`Run analysis`) to train `session-iforest-v1` on earlier baseline sessions and flag anomalous held-out sessions, opening flagged session timelines directly.
+5. Review **Findings** (`F-01`–`F-03`), label reviewed sessions as anomalous/not anomalous (or leave them unlabeled), and run **AI Analysis** to train on explicit labels and classify unlabeled sessions, opening results directly in session timelines.
 6. Export a filtered **CSV** event dataset or **PDF** investigation summary containing matching events, rule-based findings, and the completed AI analysis snapshot.
 
 **Expected output:** A reproducible, filter-consistent CSV or PDF investigation report traceable to stored evidence events and session timelines.
@@ -73,7 +73,7 @@ The table below distinguishes **verified automated checks** in the repository fr
 | **NFR-03** | Report generation latency | Generate CSV and PDF reports within 10 seconds for 10,000 events. | **Verified:** `test_export_performance_10000_events` (`backend/tests/test_reports.py`) inserts 10,000 events across 100 sessions and asserts both CSV and PDF exports complete in `<= 10.0` seconds with exact row and summary counts. |
 | **NFR-04** | Access control & transport security | 100% of unauthorized dashboard and integration requests blocked; same-origin checks (`403`) on state-changing UI calls; Bearer auth, non-local HTTPS enforcement (`403`), rate limiting (`429`), payload limit (`413`), and secret rejection (`422`) on integration endpoints. | **Verified:** Automated tests in `test_foundation.py`, `test_anomalies.py`, `test_findings.py`, `test_reports.py`, `test_sessions.py`, and `test_integrations.py`. |
 | **NFR-05** | Dataset & source isolation | Zero cross-dataset leakage across `synthetic`, `cowrie`, and per-source `external` datasets; collector locked to `COWRIE_DATASET_ID`; migration guard against unknown `source_type` values. | **Verified:** Automated tests in `test_dataset_sources.py`, `test_event_filters.py`, `test_findings.py`, `test_sessions.py`, `test_reports.py`, `test_anomalies.py`, and `test_integrations.py`. |
-| **NFR-06** | AI reproducibility & non-blocking execution | Single background worker (`ThreadPoolExecutor(max_workers=1)`); `GET` endpoints never train; deterministic `random_state=42` and sorted session inputs; strict baseline/quiet-period guards. | **Verified:** Automated tests in `test_anomalies.py`. |
+| **NFR-06** | AI reproducibility & non-blocking execution | Single background worker (`ThreadPoolExecutor(max_workers=1)`); `GET` endpoints never train; deterministic `random_state=42`, sorted sessions, explicit label requirements, and quiet-period guards. | **Verified:** Automated tests in `test_anomalies.py` and `test_session_assessment.py`. |
 
 ---
 
@@ -93,7 +93,7 @@ flowchart LR
     subgraph Zone2["Zone 2: data (internal: true)"]
         CowrieVol -->|":ro mount"| Collector["collector (Python 3.12 worker)"]
         Collector -->|"normalize + SHA-256 dedup -> cowrie dataset"| DB[("PostgreSQL 16 (datasets, events)")]
-        Migrate["migrate (Alembic 0001-0004 + seed.py)"] -->|"schema + synthetic/cowrie datasets"| DB
+        Migrate["migrate (Alembic 0001-0005 + seed.py)"] -->|"schema + synthetic/cowrie datasets + fixture labels"| DB
     end
 
     subgraph Zone3["Zone 3: web + loopback API"]
@@ -108,7 +108,7 @@ flowchart LR
         ExtIngest["Integration Auth, Rate Limiter, Secret Filter -> external dataset"]
         QuerySvc["Summary, Event Filter & Session Aggregation (REPEATABLE READ)"]
         Rules["Deterministic Findings Engine (F-01, F-02, F-03)"]
-        AI["AI Anomaly Detection (Isolation Forest session-iforest-v1 + AnalysisJobs)"]
+        AI["Supervised Session Classification (Random Forest session-rf-v1 + AnalysisJobs)"]
         Reports["On-Demand CSV & ReportLab PDF Exporter"]
     end
 
@@ -125,9 +125,9 @@ flowchart LR
 | **Cowrie SSH Honeypot (`cowrie`)** | Emulates an isolated SSH login endpoint (`tcp:2222`), recording connection and login events without SFTP, forwarding, telnet, or host ports. | Controlled SSH traffic from `ssh-client` | `cowrie.json` JSON-lines log | Cowrie `3.1.10` (`python:3.12-slim`) |
 | **Cowrie Log Collector (`collector`)** | Tails `cowrie.json` safely, allowlists event fields, strips passwords, normalizes UTC timestamps, computes SHA-256 fingerprints, and inserts into `cowrie`. | Read-only Cowrie JSON-lines | Deduplicated `events` rows (`COWRIE_DATASET_ID`) | Python 3.12 (`collector/app/worker.py`, `normalize.py`) |
 | **External Integration API (`integrations`)** | *Optional extension:* Authenticates server-side clients via Bearer tokens, enforces HTTPS/rate/size limits, rejects secrets, and routes to isolated `external` datasets. | HTTP/JSON single or batch (`<= 100`) auth events | `events` rows in `external` dataset + JSON receipt | FastAPI (`api/integrations.py`, `services/integrations.py`) |
-| **Relational Storage (`db`)** | Persists datasets and normalized events in a strict two-table schema with composite indexes and `ON DELETE CASCADE`. | Normalized records & queries | Scoped rows (`REPEATABLE READ` reads) | PostgreSQL 16, SQLAlchemy `2.0.41`, Alembic `1.16.2` |
+| **Relational Storage (`db`)** | Persists datasets, normalized events, and one dataset/session label with provenance; labels are never copied to event rows. | Normalized records, explicit labels & queries | Scoped rows (`REPEATABLE READ` reads) | PostgreSQL 16, SQLAlchemy `2.0.41`, Alembic `1.16.2` |
 | **Deterministic Findings (`findings`, `investigation`)** | Recomputes rule-based alerts (`F-01`–`F-03`) on demand with merged rolling windows, source-aware wording, and filter matching by evidence intersection. | Dataset events + active filters | Structured findings & rule metadata | Python 3.12 (`services/findings.py`, `investigation.py`) |
-| **AI Anomaly Detection (`anomalies`)** | **Mandatory module:** Trains `IsolationForest` (`session-iforest-v1`) on earlier baseline sessions and scores newer held-out sessions on 6 behavioral features. | Dataset authentication sessions (`>= 35`, 30m quiet period) | In-memory `Analysis` snapshot of scored anomalies | `scikit-learn==1.7.2`, `ThreadPoolExecutor` (`services/anomalies.py`) |
+| **AI Session Classification (`anomalies`)** | **Mandatory module:** Trains `RandomForestClassifier` (`session-rf-v1`) from explicitly labeled sessions; classifies unlabeled sessions on behavioral features. | Dataset authentication sessions with at least 5 labels per class (30m quiet period) | In-memory `Analysis` snapshot with both predicted classes | `scikit-learn==1.7.2`, `ThreadPoolExecutor` (`services/anomalies.py`) |
 | **Report Exporter (`reports`)** | Generates filtered CSV exports (formula-escaped) and ReportLab PDF reports (embedding summary, findings, and ready AI snapshot). | Filtered events, findings, optional AI snapshot | Streamed `text/csv` or `application/pdf` bytes | Python `csv`, `reportlab==4.4.0`, `fonts-wqy-zenhei` |
 | **Web Dashboard (`frontend`)** | Local operator SPA providing login, dataset switcher, overview charts, event filtering, session timelines, findings, AI analysis, and report downloads. | FastAPI `/api/v1` JSON & blob responses | Interactive investigation UI | React `19.1.0`, TypeScript `5.8.3`, Vite `6.4.1` |
 
@@ -138,10 +138,10 @@ flowchart LR
    - `cowrie` (`cf74725d-43e0-448a-8d0e-f06a0dbfa5c9` — *Cowrie Captured Events*): Populated exclusively by `collector/app/worker.py`, which validates `require_dataset_source(..., "cowrie")` at startup and ignores any `dataset_id`/`source_type` fields in raw logs.
    - `external` (`uuid5(EXTERNAL_DATASET_NAMESPACE, source_id)`): Dynamically provisioned and verified by `ensure_external_dataset` for each authenticated `source_id` configured in `INTEGRATION_CLIENTS_JSON`.
 2. **Normalization and Storage:** All three paths store records in the unified `events` table with UTC `occurred_at`, canonical `source_ip`, optional `username`, `simulated_success` (`True`/`False`/`None`), and `UNIQUE(dataset_id, fingerprint)` idempotency.
-3. **Rule-Based Findings vs. Isolation Forest AI Module:**
+3. **Rule-Based Findings vs. Supervised AI Module:**
    - **Rule-Based Findings (`F-01`, `F-02`, `F-03`)** run deterministically on demand when `/findings` or `/export?format=pdf` is requested. They merge overlapping rolling failure bursts or failure-then-success sequences and adapt titles/disclaimers depending on whether `source_type == "external"` (real application outcomes) or `cowrie`/`synthetic` (honeypot/simulated outcomes).
-   - **AI Anomaly Detection (`session-iforest-v1`)** operates at the **session level** (`session_key`) rather than individual rolling IP/username windows. When triggered via `POST /api/v1/datasets/{id}/anomalies/train`, a background worker fits an unsupervised Isolation Forest on the older ~80% of eligible sessions and scores the newer ~20% held-out sessions. Results are stored per dataset in an in-memory `AnalysisJobs` snapshot, surfaced in the **AI Analysis** tab with direct links to **Sessions**, and automatically included in **PDF** exports when `status == "ready"` and an event in the flagged session's analyzed span matches the active filters.
-   - The two layers are **complementary and independent**: AI scores do not alter rule-based findings, and an anomalous score indicates statistical behavioral deviation rather than a confirmed attack.
+   - **AI Session Classification (`session-rf-v1`)** operates at the **session level** (`session_key`). `POST /api/v1/datasets/{id}/anomalies/train` trains on explicit labeled sessions and classifies only unlabeled sessions in a single background job. Results remain in the per-dataset in-memory `AnalysisJobs` snapshot, are surfaced in the **AI Analysis** tab with links to **Sessions**, and appear in PDF exports only when a predicted-anomalous session matches the report filters.
+   - The rule and classifier layers are **complementary and independent**: AI predictions do not alter findings, synthetic fixture labels are not independently verified ground truth, and a predicted anomaly is a triage signal rather than confirmation of attack.
 
 ### 4.4 Selected Technology Stack
 
@@ -150,8 +150,8 @@ flowchart LR
 | **SSH honeypot** | Cowrie `3.1.10` (`python:3.12-slim`), `openssh-client` (`alpine:3.22`) | Isolated SSH-only emulation (`ttylog=false`, `sftp_enabled=false`, `forwarding=false`, `telnet` disabled) with synthetic lab client (`ssh -N`). |
 | **Collector** | Python 3.12 (`collector/app/worker.py`, `normalize.py`) | Polls read-only `cowrie.json` (inode/truncation-safe), enforces 64 KiB max line length, allowlists 3 Cowrie event types, drops passwords, inserts idempotently. |
 | **Backend API** | FastAPI `0.115.14`, Uvicorn `0.34.3`, `itsdangerous==2.2.0` | REST endpoints under `/api/v1`, Pydantic validation, signed `HttpOnly` operator cookies, and external integration auth/rate limiting. |
-| **AI / ML module** | `scikit-learn==1.7.2` (`IsolationForest`) | Unsupervised session anomaly detection (`session-iforest-v1`) using deterministic parameters and pure behavioral features. |
-| **Database** | PostgreSQL `16`, SQLAlchemy `2.0.41`, `psycopg[binary]==3.2.9`, Alembic `1.16.2` | Strict two-table schema (`datasets`, `events`), `INET`/`JSONB` types, composite indexes, and `REPEATABLE READ` snapshot reads. |
+| **AI / ML module** | `scikit-learn==1.7.2` (`RandomForestClassifier`) | Supervised session classification (`session-rf-v1`); the previous Isolation Forest remains only as an evaluation comparator. |
+| **Database** | PostgreSQL `16`, SQLAlchemy `2.0.41`, `psycopg[binary]==3.2.9`, Alembic `1.16.2` | Dataset, event, and unique per-dataset/session label tables, `INET`/`JSONB` types, composite indexes, and `REPEATABLE READ` snapshot reads. |
 | **Reporting** | Python `csv`, `reportlab==4.4.0`, `fonts-wqy-zenhei`, `pypdf==6.4.0` (test verification) | On-demand CSV (formula-escaped) and multi-page UTF-8/CJK-capable PDF generation without storing report files. |
 | **Frontend** | React `19.1.0`, TypeScript `5.8.3`, Vite `6.4.1`, Node `22-slim` | Hash-routed SPA (`Datasets`, `Overview`, `Events`, `Sessions`, `Findings`, `AI Analysis`, `Reports`) with strict UTC formatting. |
 | **Testing & CI** | `pytest==8.4.0`, `httpx==0.28.1`, `vitest==3.2.6`, GitHub Actions | Automated backend, collector, and frontend unit/integration suite executed inside the Compose stack on push/PR (`.github/workflows/foundation.yml`). |
@@ -173,7 +173,7 @@ Dashboard authentication uses a single local operator account (`DEMO_USERNAME`, 
 | **Sanitize & Normalize** | Allowlists `cowrie.session.connect`, `cowrie.login.failed`, `cowrie.login.success`; drops passwords/commands; converts timestamp to UTC. | Deep-scans raw JSON for forbidden secret keys (`password`, `token`, `cookie`, `secret`, etc.); validates IP, UTC timestamp, `allowed_metadata_keys`. | Malformed Cowrie lines skipped; invalid or secret-bearing external payloads rejected with `422`. |
 | **Deduplicate & Route** | `SHA-256(json([eventid, session, utc_iso, src_ip, username]))`; always routed to `COWRIE_DATASET_ID`. | `SHA-256(json([source_id, external_event_id]))`; routed to `uuid5(EXTERNAL_DATASET_NAMESPACE, source_id)`. | `ON CONFLICT (dataset_id, fingerprint) DO NOTHING`; external API returns `200` (`duplicate`) vs `201` (`created`). |
 | **Persist** | Retries transient PostgreSQL connection errors every 2s until `stop` event. | Transactional insert with `ensure_external_dataset`; returns `503 Database unavailable` on DB errors. | No partial batch writes committed on failure. |
-| **Analyze** | Recomputes rules `F-01`–`F-03` on demand; trains/scores `session-iforest-v1` asynchronously on operator request. | Same rules (with external outcome phrasing) + `session-iforest-v1` over `simulated_success IS NOT NULL` events. | Insufficient AI data sets `status: "insufficient_data"`; analysis errors surface safe message without crash. |
+| **Analyze** | Recomputes rules `F-01`–`F-03` on demand; trains `session-rf-v1` asynchronously on explicit dataset labels and predicts unlabeled sessions. | Same rules (with external outcome phrasing) + `session-rf-v1` over source-appropriate authentication outcomes. | Requires at least 5 labels per class; insufficient labels set `status: "insufficient_data"`; errors surface a safe message. |
 | **Output** | Operator UI views + on-demand CSV/PDF downloads. | Same UI views & exports with `external` provenance badges and disclaimers. | Generic error JSON responses; no stack traces, secrets, or raw passwords exposed. |
 
 ---
@@ -191,12 +191,12 @@ All automated tests run inside the isolated Compose stack using synthetic creden
 | **T-03** | Dataset summary & chronological session timelines | `backend/tests/test_summary.py`, `test_sessions.py`, `Overview.test.ts`, `Sessions.test.ts` | UTC daily aggregation, `REPEATABLE READ` snapshot consistency, slash-containing `session_key` routing, and deterministic event ordering verified. |
 | **T-04** | Deterministic rules (`F-01`–`F-03`) & CSV/PDF reporting | `backend/tests/test_findings.py`, `test_reports.py`, `Findings.test.ts`, `Reports.test.ts` | Exact rolling-window boundaries, overlapping merge/split, CSV formula escaping, UTF-8/CJK PDF rendering, and 10,000-row export `<= 10s` verified. |
 | **T-05** | Operator auth, same-origin protection & dataset isolation | `backend/tests/test_foundation.py`, `frontend/src/App.test.ts` | `401` unauthenticated blocks, `403` cross-origin rejections, `HttpOnly`/`SameSite=Strict` cookie flags, and strict dataset scoping verified. |
-| **T-06** | AI Anomaly Detection (`session-iforest-v1`) | `backend/tests/test_anomalies.py`, `frontend/src/pages/Analysis.test.ts` | Independent labeled holdout flags `5/5` unusual bursts with `<= 3/10` ordinary false positives; order-invariance, quiet-period/minimum guards, `409` concurrent job rejection, and PDF snapshot integration verified. |
+| **T-06** | Supervised session classification (`session-rf-v1`) | `backend/tests/test_anomalies.py`, `backend/tests/test_session_assessment.py`, frontend Vitest | Explicit labels, target-label exclusion, per-dataset isolation, cache/retraining, class coverage, millisecond bursts, and chronological group-disjoint evaluation. |
 | **T-07** | External Authentication Integration API | `backend/tests/test_integrations.py`, `frontend/src/pages/Datasets.test.ts` | Bearer token (`token_sha256` & PBKDF2 `token_hash`), `403` source mismatch & non-local HTTP rejection, `413`/`429`, `422` secret rejection, UTC normalization, batch deduplication, and full Findings/Sessions/Reports compatibility verified. |
 
 ### 5.2 Test Data Sources and Safeguards
 
-- **Seeded Synthetic Fixtures (`backend/app/seed.py`):** 120 baseline login events (`synthetic-00`..`synthetic-14`) plus 65 behavioral demo sessions (`behavior-demo-00`..`behavior-demo-64`, including 5 late high-rate burst sessions in the held-out split) in `SYNTHETIC_DATASET_ID`.
+- **Seeded Synthetic Fixtures (`backend/app/seed.py`):** 120 baseline login events (`synthetic-00`..`synthetic-14`) plus 65 behavioral demo sessions (`behavior-demo-00`..`behavior-demo-64`, including 10 explicitly synthetic-labeled high-rate burst sessions) in `SYNTHETIC_DATASET_ID`.
 - **Controlled Cowrie Lab Traffic (`ssh-client`):** Manual verification via `docker compose run --rm --build ssh-client` using `cyberbee-lab` with `synthetic-lab-only` (simulated success) or `synthetic-incorrect` (failure).
 - **Synthetic External Client Demo (`examples/external_auth_demo.py`) & Pytest Fixtures:** Generates synthetic failure bursts + success flows and a 10,000-event report benchmark fixture without any real user credentials.
 
@@ -215,7 +215,7 @@ The table below separates **verified automated test assertions** present in the 
 | **FR-02; NFR-02; T-02** | Filter correctness | 100% exact match on combined filters & tie-breaking | **Automated in CI** | `test_event_filters.py`, `Events.test.ts` |
 | **NFR-02** | Search/filter latency (10,000 events) | ≤ 3 seconds | **Proposed target (unbenchmarked)** | Indexed SQL queries; no automated 10k query timer test |
 | **FR-04; NFR-03; T-04** | Report export fidelity & latency (10,000 events) | ≤ 10 seconds for CSV and PDF; 10,000 exact rows/counts | **Automated in CI** | `test_export_performance_10000_events` (`test_reports.py`) |
-| **FR-05; NFR-06; T-06** | Isolation Forest holdout evaluation | 5/5 synthetic bursts flagged; ≤ 3/10 ordinary false positives; order-invariant | **Automated in CI (fixture-scoped)** | `test_isolation_forest_evaluates_independent_labeled_holdout` (`test_anomalies.py`) |
+| **FR-05; NFR-06; T-06** | Supervised group-disjoint synthetic evaluation | Random Forest, previous Isolation Forest, and rules are scored on the same held-out groups; metrics are printed by `python -m ml.evaluation.evaluate` | **Automated fixture assertions; benchmark run required for metrics** | `ml/evaluation/evaluate.py`; synthetic labels are not independently verified ground truth |
 | **FR-07; NFR-04; T-07** | External auth security & ingestion | `401`/`403`/`413`/`422`/`429` enforced; UTC normalization & dedup verified | **Automated in CI** | `test_integrations.py` |
 | **NFR-04; NFR-05; T-05** | Access control & dataset isolation | 100% unauthorized blocked; 0 cross-dataset leaks | **Automated in CI** | `test_foundation.py`, `test_dataset_sources.py`, `test_findings.py`, `test_sessions.py` |
 
@@ -223,15 +223,23 @@ The table below separates **verified automated test assertions** present in the 
 
 ---
 
-## 7. Database Design — Minimal Two-Table Model
+## 7. Database Design — Session-Level Labels
 
-CyberBee retains a strict **two-table** relational schema (`datasets` and `events`, plus Alembic's `alembic_version` tracking table, verified by `test_schema_and_idempotent_seed`). Sessions are aggregated dynamically via SQL `GROUP BY session_key`; rule-based findings are computed on demand; AI anomaly results are held in memory per process; and exports are streamed from memory without persistence.
+CyberBee stores datasets and events plus one explicit `session_behavior_labels` row per `(dataset_id, session_key)`. This avoids duplicating potentially contradictory labels on each event in a session. Sessions and predictions remain derived/in-memory; labels persist across restarts. AI predictions are never written to the label table.
 
 ### 7.1 Entity-Relationship Diagram
 
 ```mermaid
 erDiagram
     DATASETS ||--o{ EVENTS : "contains (ON DELETE CASCADE)"
+    DATASETS ||--o{ SESSION_BEHAVIOR_LABELS : "labels (ON DELETE CASCADE)"
+    SESSION_BEHAVIOR_LABELS {
+        uuid dataset_id PK
+        varchar_128 session_key PK
+        varchar_20 label "CHECK anomalous/not_anomalous/unlabeled"
+        varchar_20 label_source "operator/synthetic_fixture"
+        timestamptz updated_at
+    }
     DATASETS {
         uuid id PK
         varchar_120 name
@@ -255,7 +263,7 @@ erDiagram
 
 ### 7.2 Data Dictionary, Migrations, and SQL Constraints
 
-Schema evolution is managed through four Alembic revisions (`0001_foundation` → `0002_dataset_sources` → `0003_restrict_dataset_sources` → `0004_external_dataset_source`).
+Schema evolution is managed through five Alembic revisions (`0001_foundation` → `0002_dataset_sources` → `0003_restrict_dataset_sources` → `0004_external_dataset_source` → `0005_supervised_anomaly`). Revision 0005 is additive and leaves datasets/events unchanged.
 
 | Table / column | PostgreSQL type | Constraints / defaults | Purpose |
 | --- | --- | --- | --- |
@@ -274,6 +282,11 @@ Schema evolution is managed through four Alembic revisions (`0001_foundation` �
 | `events.username` | `VARCHAR(255)` | Nullable | Attempted username or pseudonymous ID |
 | `events.simulated_success` | `BOOLEAN` | Nullable | `False` (failed), `True` (simulated/external success), `NULL` (non-login) |
 | `events.details` | `JSONB` | `NOT NULL`, `server_default='{}'::jsonb` | `{}` for Cowrie/synthetic; `{source_id, external_event_id, metadata}` for external |
+| `session_behavior_labels.dataset_id` | `UUID` | `PK`, `FK -> datasets.id ON DELETE CASCADE` | Dataset scope for one session label |
+| `session_behavior_labels.session_key` | `VARCHAR(128)` | `PK`; composite PK with `dataset_id` | One label per dataset session; event rows remain unchanged |
+| `session_behavior_labels.label` | `VARCHAR(20)` | `CHECK IN ('anomalous', 'not_anomalous', 'unlabeled')` | Explicit operator or synthetic-fixture label; unlabeled entries are ignored during training |
+| `session_behavior_labels.label_source` | `VARCHAR(20)` | `CHECK IN ('operator', 'synthetic_fixture')` | Identifies provenance; synthetic labels are not independently verified ground truth |
+| `session_behavior_labels.updated_at` | `TIMESTAMPTZ` | `NOT NULL`, `server_default=now()` | Label update timestamp |
 
 **Indexes (`backend/app/models.py`):**
 - `ix_event_recent`: `(dataset_id, occurred_at DESC, id DESC)`
@@ -293,7 +306,7 @@ Schema evolution is managed through four Alembic revisions (`0001_foundation` �
 ### 7.4 Seeded Datasets
 
 Running `python -m backend.app.seed` initializes:
-1. **Synthetic Demo Data** (`5d5c596f-e689-47c6-961a-c23471f7da41`, `source_type='synthetic'`): 120 baseline `synthetic-*` events across 15 sessions (`192.0.2.1`–`192.0.2.12`) plus 65 `behavior-demo-*` sessions (`198.51.100.1`–`198.51.100.65`, with 5 late high-rate bursts in `behavior-demo-60`–`64`), totaling 80 sessions ready for findings and AI analysis.
+1. **Synthetic Demo Data** (`5d5c596f-e689-47c6-961a-c23471f7da41`, `source_type='synthetic'`): 120 baseline `synthetic-*` events across 15 sessions (`192.0.2.1`–`192.0.2.12`) plus 65 `behavior-demo-*` sessions (`198.51.100.1`–`198.51.100.65`, with 10 synthetic-labeled high-rate bursts in `behavior-demo-55`–`64`), totaling 80 sessions for findings and AI analysis.
 2. **Cowrie Captured Events** (`cf74725d-43e0-448a-8d0e-f06a0dbfa5c9`, `source_type='cowrie'`): Initially empty container target populated live by `collector`.
 
 ---
@@ -317,7 +330,9 @@ All timestamps are serialized in UTC ISO 8601. Operator endpoints require the si
 | `GET /datasets/{dataset_id}/sessions/{session_key:path}` | Operator cookie; `REPEATABLE READ` | Returns session summary and ordered events (supports `/` in `session_key`, `<= 128` chars). |
 | `GET /datasets/{dataset_id}/findings` | Operator cookie; `REPEATABLE READ` | Runs `F-01`–`F-03` across dataset login events and returns findings matching active filters plus source-aware `rules`, `scope_description`, and `limitations`. |
 | `GET /datasets/{dataset_id}/anomalies` | Operator cookie | Reads latest in-memory `Analysis` snapshot for `dataset_id` (returns `status: "not_trained"` if none). Never triggers training. |
-| `POST /datasets/{dataset_id}/anomalies/train` | Operator cookie + `require_origin` | Starts background Isolation Forest training/scoring (`202 Accepted`) or returns `409 Conflict` if a job is already running. |
+| `GET /datasets/{dataset_id}/anomalies/labels` | Operator cookie | Lists explicit per-session labels and label provenance, scoped to the dataset. |
+| `PUT /datasets/{dataset_id}/anomalies/labels` | Operator cookie + `require_origin` | Adds or updates one `anomalous`, `not_anomalous`, or `unlabeled` record for an existing authentication session; labels are never copied to events or inferred from predictions. |
+| `POST /datasets/{dataset_id}/anomalies/train` | Operator cookie + `require_origin` | Starts background supervised training and unlabeled-session inference (`202 Accepted`) or returns `409 Conflict` if a job is already running. |
 | `GET /datasets/{dataset_id}/export?format=csv\|pdf` | Operator cookie; `REPEATABLE READ` | Streams filtered CSV or ReportLab PDF (`Cache-Control: no-store`); PDF includes ready AI snapshot if available. |
 | `POST /integrations/auth-events` | Integration Bearer + HTTPS/rate guards | Ingests a single external auth event (`201 Created` or `200 OK` duplicate). |
 | `POST /integrations/auth-events/batch` | Integration Bearer + HTTPS/rate guards | Ingests `1..100` external auth events (`201 Created` or `200 OK` all duplicate). |
@@ -335,29 +350,15 @@ All timestamps are serialized in UTC ISO 8601. Operator endpoints require the si
 
 Findings are deduplicated by `(rule, dataset_id, grouping_value, window_start)` and ordered by `(-window_end, -window_start, rule, grouping_value)`. When filters are supplied, `select_findings` evaluates rules over the dataset's authentication events and retains every finding whose `evidence_event_ids` intersect the filtered event set.
 
-### 8.3 AI Anomaly Detection Module (`backend/app/services/anomalies.py`)
+### 8.3 Supervised Session Classification (`backend/app/services/anomalies.py`)
 
-The mandatory AI module (`MODEL_VERSION = "session-iforest-v1"`) detects statistically unusual authentication sessions using unsupervised learning without relying on labeled attack data:
+The production module uses `MODEL_VERSION = "session-rf-v1"` and learns from explicitly assigned session labels. `RandomForestClassifier` is selected for nonlinear interactions between count, duration, and outcome features, with class-balanced bootstrap samples and deterministic configuration (`n_estimators=300`, `max_features="sqrt"`, `min_samples_leaf=2`, `class_weight="balanced_subsample"`, `random_state=42`, `n_jobs=1`). It is a practical tabular baseline; it does not make labels accurate or eliminate domain shift. The previous Isolation Forest is retained only for offline benchmark comparison.
 
-- **Model & Hyperparameters:** `sklearn.ensemble.IsolationForest(n_estimators=100, max_samples="auto", contamination=0.05, random_state=42, n_jobs=1)` (scikit-learn `1.7.2`; `max_samples="auto"` draws up to 256 samples per tree).
-- **Session Loading & Quiet Period (`load_sessions`):** Aggregates login events per `session_key` (`cowrie.login.failed`/`cowrie.login.success` for `cowrie`/`synthetic`; `simulated_success IS NOT NULL` for `external`), excludes in-progress sessions whose `ended_at` is within `QUIET_PERIOD = 30 minutes` of `analysis_time`, and caps loading at `MAX_SESSIONS = 2,000` most recent sessions.
-- **Temporal Split & Leakage Prevention (`assess_sessions`):**
-  1. Sorts sessions deterministically by `(started_at, ended_at, session_key)`.
-  2. Requires at least `35` eligible sessions (`MIN_TRAINING = 30` + `MIN_HELD_OUT = 5`), otherwise returns `status: "insufficient_data"`.
-  3. Splits at `split = min(max(30, count * 4 // 5), count - 5)` (~80% earlier training, ~20% newest held-out).
-  4. Filters baseline sessions to `row.ended_at < cutoff` (`cutoff = holdout[0].started_at`) so no training session overlaps into the held-out period, and requires `>= 30` baseline sessions and `>= 2` unique feature vectors.
-- **Behavioral Feature Vector (6 dimensions, privacy-preserving):**
-  Each session excludes IDs, `source_ip`, and `username`, using only:
-  1. `log1p(failed_attempts)`
-  2. `success_ratio` (`simulated_successes / total_attempts`)
-  3. `log1p(duration_seconds)` (`ended_at - started_at`)
-  4. `log1p(attempts_per_minute)` (`attempts * 60 / max(duration_seconds, 1)`)
-  5. `sin(2π * utc_seconds_of_day / 86400)` (cyclic UTC start time)
-  6. `cos(2π * utc_seconds_of_day / 86400)`
-- **Scoring, Concurrency & Limitations:**
-  - Decision scores are inverted (`score = -model.decision_function(...)`); sessions with `score > 0` are flagged, ordered by `(-score, started_at, session_key)`, and capped at `MAX_RESULTS = 50` items.
-  - `AnalysisJobs` serializes execution with `ThreadPoolExecutor(max_workers=1)` and a thread `Lock`, storing immutable `Analysis` snapshots in memory per `dataset_id`.
-  - **Limitations:** Training uses an unlabeled baseline that may itself contain anomalies; legitimate schedule shifts or high-volume tests can trigger alerts; scores measure statistical isolation depth, not attack probability; and snapshots are cleared when the single-process backend restarts.
+- **Label table and consistency:** Alembic `0005` adds `session_behavior_labels`, keyed by `(dataset_id, session_key)`, with `anomalous`, `not_anomalous`, and `unlabeled` values. A single row per session prevents event-level label disagreement. `label_source` distinguishes operator input from `synthetic_fixture`; predictions live only in memory and cannot be promoted to labels automatically.
+- **Session loading:** Aggregates outcome-bearing events per session, excludes sessions active within a 30-minute quiet period, and caps loading at 2,000 most recent sessions. Dataset-wide training ignores `unlabeled` rows and classifies only unlabeled sessions. Per-session inference excludes the target itself and uses only labeled sessions ending before the target's first event. A minimum of five training examples in each class is required.
+- **Behavioral feature vector:** IDs, source IP, username, and raw events are excluded. Inputs include `log1p(failed_attempts)`, success ratio, `log1p(duration_seconds)`, `log1p(attempts_per_minute)`, `log1p(simulated_successes)`, and cyclic UTC start time. The old one-second denominator floor understated sub-second event rates: 66 attempts over 60 ms appeared as roughly 3,960/min rather than 66,000/min. The feature now uses the observed span down to a 1 ms timestamp-resolution floor; a single event or zero-duration session has no inferred rate.
+- **Training/evaluation separation:** `ml/evaluation/evaluate.py` creates reproducible synthetic groups with routine, subtle-failure, obvious 60–66-failure/60-ms, and legitimate high-frequency-success scenarios. Whole groups are split chronologically 60/20/20 into training, validation, and test. The model is fit on training labels only; fixed parameters and the classifier's default decision rule are not tuned on the test set. Random Forest, the old `IsolationForest(contamination=0.05)`, and F-01–F-03 are evaluated on identical test sessions. Report precision, recall, F1, confusion matrix, false-positive rate, class distribution, and counts; synthetic labels are illustrative, not verified attack ground truth, so metrics do not establish real-world accuracy.
+- **Result handling and limitations:** `AnalysisJobs` serializes background work with one `ThreadPoolExecutor` worker and a lock, retaining per-dataset snapshots in memory. The UI shows predicted class, class counts, and behavior metrics but no uncalibrated probability. A prediction is triage guidance, not attack confirmation. Results are cleared after a backend restart, and operator/synthetic labels can be incomplete or biased.
 
 ---
 
@@ -391,7 +392,7 @@ When unauthenticated, the SPA renders an inline operator sign-in shell (`Login.t
 | `#/datasets/:id/events/:eventId` | `EventDetail` (`Events.tsx`) | Displays single-event safe fields in UTC with a return link preserving active filters. |
 | `#/datasets/:id/sessions` | `Sessions.tsx` | Paginated session list (`session_key`, UTC start/end, source IP, counts) and chronological session timeline panel (supports `?session=` deep links). |
 | `#/datasets/:id/findings` | `Findings.tsx` | Severity summary cards, collapsible rule guide, source-aware disclaimers, and finding cards with expandable evidence event links. |
-| `#/datasets/:id/analysis` | `Analysis.tsx` | Displays model metadata (`Isolation Forest · session-iforest-v1`), job status badge, `Run analysis` trigger with `1200ms` polling while `training`, and flagged sessions table linking to `#/datasets/:id/sessions?session=...`. |
+| `#/datasets/:id/analysis` | `Analysis.tsx` | Displays Random Forest model metadata, training/status counts, both predicted classes, behavioral metrics, and links to `#/datasets/:id/sessions?session=...`; no uncalibrated probability is displayed. |
 | `#/datasets/:id/reports` | `Reports.tsx` | Active filter summary banner, CSV/PDF radio selector, and binary blob download (`credentials: "same-origin"`, `cache: "no-store"`). |
 
 ### 10.2 Export Formats (`backend/app/services/reports.py`)
@@ -451,7 +452,7 @@ honeypot/
 
 ### 12.1 Explicit Scope Limits
 
-CyberBee intentionally excludes: public internet exposure without operator-managed TLS termination, real victim credential storage, interactive shell/malware capture beyond Cowrie's disabled-channel emulation, active external scanning, threat-actor attribution, enterprise multi-user RBAC/SSO, external LLM/cloud AI API calls, persistent server-side report history, and automated email alerting. Unlike the original planning baseline, **local unsupervised AI anomaly detection (`session-iforest-v1`)** and **server-to-server external authentication ingestion (`/api/v1/integrations/auth-events`)** are implemented and supported.
+CyberBee intentionally excludes: public internet exposure without operator-managed TLS termination, real victim credential storage, interactive shell/malware capture beyond Cowrie's disabled-channel emulation, active external scanning, threat-actor attribution, enterprise multi-user RBAC/SSO, external LLM/cloud AI API calls, persistent server-side analysis history, and automated email alerting. **Local supervised session classification (`session-rf-v1`)** and **server-to-server external authentication ingestion (`/api/v1/integrations/auth-events`)** are implemented and supported.
 
 ### 12.2 Final Implementation Baseline Summary
 
@@ -460,8 +461,8 @@ CyberBee intentionally excludes: public internet exposure without operator-manag
 | **Honeypot & collector** | Cowrie `3.1.10` (SSH-only, `ssh-lab` internal network) + Python 3.12 collector routed strictly to `COWRIE_DATASET_ID` (`cowrie`). |
 | **Synthetic demo data** | `backend/app/seed.py` seeds 80 sessions (120 baseline events + 65 behavioral demo sessions) into `SYNTHETIC_DATASET_ID` (`synthetic`). |
 | **External auth integration** | Implemented optional extension (`POST /api/v1/integrations/auth-events[/batch]`) routing per-`source_id` into isolated `external` datasets. |
-| **Database** | PostgreSQL 16 with two application tables (`datasets`, `events`) and Alembic migrations `0001`–`0004`. |
-| **Analysis & AI** | Three deterministic rules (`F-01`–`F-03`) + mandatory scikit-learn `1.7.2` Isolation Forest (`session-iforest-v1`) with explicit async training and in-memory snapshots. |
+| **Database** | PostgreSQL 16 with application tables (`datasets`, `events`, `session_behavior_labels`) and Alembic migrations `0001`–`0005`. |
+| **Analysis & AI** | Three deterministic rules (`F-01`–`F-03`) + scikit-learn `1.7.2` Random Forest (`session-rf-v1`) trained on explicit labels and served through in-memory snapshots. |
 | **Dashboard & exports** | React 19 / TypeScript / Vite SPA (`Datasets`, `Overview`, `Events`, `Sessions`, `Findings`, `AI Analysis`, `Reports`) + on-demand CSV/PDF downloads. |
 
 ### 12.3 References
@@ -470,8 +471,9 @@ CyberBee intentionally excludes: public internet exposure without operator-manag
 - `[R2]` FastAPI Documentation — https://fastapi.tiangolo.com/
 - `[R3]` PostgreSQL 16 Documentation — https://www.postgresql.org/docs/16/
 - `[R4]` SQLAlchemy 2 & Alembic Documentation — https://docs.sqlalchemy.org/en/20/ ; https://alembic.sqlalchemy.org/
-- `[R5]` scikit-learn `IsolationForest` Documentation — https://scikit-learn.org/stable/modules/generated/sklearn.ensemble.IsolationForest.html
+- `[R5]` scikit-learn `RandomForestClassifier` Documentation — https://scikit-learn.org/stable/modules/generated/sklearn.ensemble.RandomForestClassifier.html
 - `[R6]` Docker Compose Documentation — https://docs.docker.com/compose/
 - `[R7]` React & Vite Documentation — https://react.dev/ ; https://vite.dev/
 - `[R8]` ReportLab User Guide — https://docs.reportlab.com/
 - `[R9]` OWASP Password Storage Cheat Sheet — https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html
+- `[R10]` scikit-learn `IsolationForest` Documentation (comparison baseline) — https://scikit-learn.org/stable/modules/generated/sklearn.ensemble.IsolationForest.html

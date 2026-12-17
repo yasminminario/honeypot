@@ -14,7 +14,7 @@ from backend.app.dataset_sources import SYNTHETIC_DATASET_ID
 from backend.app.db import engine
 from backend.app.main import app
 from backend.app.models import Dataset, Event
-from backend.app.services.anomalies import Analysis, Anomaly, BehaviorFeatures, analysis_jobs
+from backend.app.services.anomalies import Analysis, BehaviorFeatures, Prediction, analysis_jobs
 from backend.app.services.filters import EventFilterQuery
 from backend.app.services.findings import evaluate_findings
 from backend.app.services.reports import (
@@ -519,9 +519,9 @@ def test_pdf_includes_only_eligible_sessions_from_dataset_snapshot(client, repor
     main_id, other_id, _, _ = report_datasets
     snapshot_time = BASE_TIME + timedelta(hours=1)
     snapshot = Analysis(
-        "ready", analysis_time=snapshot_time, scored_sessions=16, anomaly_count=1,
-        items=(Anomaly(
-            "session-1", BASE_TIME, BASE_TIME + timedelta(seconds=10), 0.123,
+        "ready", analysis_time=snapshot_time, scored_sessions=16, anomaly_count=1, non_anomaly_count=15,
+        items=(Prediction(
+            "session-1", BASE_TIME, BASE_TIME + timedelta(seconds=10), "anomalous",
             BehaviorFeatures(2, 0, 10, 12),
         ),),
     )
@@ -544,11 +544,11 @@ def test_pdf_includes_only_eligible_sessions_from_dataset_snapshot(client, repor
     assert snapshot.model_version in text
     assert snapshot_time.isoformat() in text
     assert "Sessions scored in the snapshot: 16" in text
-    assert "0.123" in text and "session-1" in text
+    assert "Anomalous" in text and "session-1" in text
     # A later event in the same session lies outside the analyzed span.
     text = download_pdf(main_endpoint, simulated_success="true")
     assert "No available flagged sessions match the selected filters." in text
-    assert "0.123" not in text
+    assert "session-1" not in text
     assert "AI Analysis" not in download_pdf(f"{ROOT}/{other_id}/export")
     response = client.get(main_endpoint, params={"format": "csv", "username": "student"})
     assert response.status_code == 200

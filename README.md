@@ -18,7 +18,7 @@ docker compose config --quiet
 docker compose up -d --build --wait --wait-timeout 120
 ```
 
-Setup prompts for a local operator password and writes the generated settings to the ignored `.env` file. Use the username `operator` and the password you entered at [the dashboard](http://localhost:5173). Open [FastAPI's interactive docs](http://localhost:8000/docs) for the API. The migration service runs Alembic, seeds 80 sessions into **Synthetic Demo Data**, and initializes **Cowrie Captured Events** for the isolated SSH lab.
+Setup prompts for a local operator password and writes the generated settings to the ignored `.env` file. Use the username `operator` and the password you entered at [the dashboard](http://localhost:5173). Open [FastAPI's interactive docs](http://localhost:8000/docs) for the API. The migration service runs Alembic, seeds 80 sessions into **Synthetic Demo Data** (including explicitly marked synthetic training labels), and initializes **Cowrie Captured Events** for the isolated SSH lab.
 
 ### Verify an SSH authentication event
 
@@ -32,21 +32,30 @@ At the password prompt, enter `synthetic-lab-only` for a simulated success, or `
 
 The frontend and API are published on IPv4 loopback. PostgreSQL and Cowrie have no host port mappings. Cowrie and the test client share an internal network, and the collector reads the Cowrie JSON file from a read-only mount. The application stores allowlisted telemetry fields. Source logs can contain the synthetic passwords and stay in the local Docker volume.
 
-### Session AI assessment
+### Supervised session AI assessment
 
-Open a session and select **Analyze with AI**. From **Findings**, use **Sessions for AI assessment** to open each associated session. A session with recorded authentication outcomes can be scored against at least 30 varied historical sessions from its own dataset. Historical sessions must end before the selected session's first recorded event. A compatible model is reused in memory. **Retrain and reassess** fits a fresh baseline against that session's cutoff. An API restart clears the in-memory models.
+Open a session and select **Analyze with AI**. From **Findings**, use **Sessions for AI assessment** to open each related session. Assign one explicit **Anomalous**, **Not anomalous**, or **Unlabeled** session label before expecting it to contribute to training. Labels live once per `(dataset_id, session_key)` in `session_behavior_labels`; they are not copied onto event rows. The API supports `GET` and `PUT /api/v1/datasets/{id}/anomalies/labels`. Predictions are returned separately and are never written back as labels. Only `operator` and `synthetic_fixture` label sources are stored; the demo labels are synthetic examples, not independently verified attack ground truth.
 
-`session-iforest-v1` uses scikit-learn 1.7.2 Isolation Forest with 100 trees, up to 256 training samples per tree, a fixed random seed of 42, and a 5% baseline outlier threshold. Each assessment considers up to 2,000 earlier sessions. Model inputs are failed attempts, login success ratio, authentication span, attempts per minute, and cyclic UTC authentication start time. Attempts per minute uses a one-second minimum observation span.
+`session-rf-v1` uses scikit-learn `RandomForestClassifier` on session features: failed and successful authentication counts, success ratio, authentication span, log attempt rate, and cyclic UTC start time. The classifier requires at least five labeled sessions per class and ignores `unlabeled` rows. A Random Forest handles nonlinear feature interactions and the mixed numeric scales without feature standardization; `class_weight="balanced_subsample"` mitigates moderate class imbalance. Unlike the prior Isolation Forest, it learns the supplied class labels instead of applying an unlabeled contamination cutoff. No probability is shown: uncalibrated `predict_proba` values are not confidence estimates.
 
-The existing dataset-wide evaluation API still accepts a background run at `POST /api/v1/datasets/{id}/anomalies/train`, with results at `GET /api/v1/datasets/{id}/anomalies`. It considers up to 2,000 sessions quiet for 30 minutes and holds out the newest approximately 20%. Session assessments and dataset-wide PDF snapshots are separate. See the [independent ML evaluation and verification commands](ml/evaluation/README.md).
+Session-level and dataset-wide analysis retain in-memory model/results and explicit training actions. Per-session assessments train only on labeled sessions from the same dataset that ended before the target session; the target's own label is excluded. **Retrain and reassess** rebuilds the cached model. Dataset-wide `POST /api/v1/datasets/{id}/anomalies/train` trains on available labeled sessions and classifies only unlabeled sessions; `GET /api/v1/datasets/{id}/anomalies` returns the status, class counts, and predictions. Both paths consider authentication sessions quiet for 30 minutes and at most 2,000 sessions.
 
-The baseline is unlabeled and may contain unusual activity. Busy sessions, legitimate behavior changes, and lab schedules can generate alerts. Reproducible tests compare independently generated routine sessions and unusual bursts in a held-out period. They measure detection on that fixture only and do not establish real-world accuracy. Anomalies are separate from rule-based findings and do not establish an attack.
+Legacy behavior and root-cause evidence: the old feature calculation used `attempts * 60 / max(duration_seconds, 1)`, so 66 attempts over 60 ms appeared as about 3,960/min instead of about 66,000/min. In a reproduction with 60 routine baseline sessions, the old Isolation Forest still flags this burst; therefore the rate defect alone does not reproduce the reported "Not anomalous" result. With 10 similar bursts added to that baseline, the same burst falls inside the model's 5% contamination-derived decision boundary and is classified as normal. This demonstrates the old model's sensitivity to baseline distribution and its unsuitable fixed outlier cutoff for labeled anomaly classification. The demonstration's original training rows are unavailable, so its exact trigger cannot be confirmed. The corrected rate uses measured sub-second duration (with a 1 ms precision floor), and supervised training learns from explicit class labels.
+
+Run the reproducible, chronological, group-disjoint synthetic benchmark and compare Random Forest, the previous Isolation Forest, and rule findings on the same held-out groups:
+
+```powershell
+docker compose exec -T backend python -m ml.evaluation.evaluate --seed 6219
+docker compose exec -T backend python -m ml.evaluation.evaluate --seed 6219 --json
+```
+
+The evaluation includes routine failures, legitimate high-frequency successes, subtle failures, and a dedicated 66-failures-in-60-ms scenario. Synthetic labels and metrics are illustrative only; they do not establish real-world accuracy or verified attack ground truth. See [evaluation methodology and commands](ml/evaluation/README.md).
 
 ### Findings and export filters
 
 Events, CSV downloads, and PDF event statistics use the selected filters. Findings and PDF finding summaries run detection across the selected dataset, then include a finding when at least one of its evidence events matches every active filter. Time bounds are inclusive UTC instants applied to the evidence timestamp. IP address, username, event type, and outcome match the same evidence event. An entire finding may include evidence outside the selected dates or outcome. For example, an F-03 finding can match either a failure or a simulated success while retaining both in its evidence.
 
-A PDF can include the latest completed AI analysis for its dataset. Exporting reads the existing snapshot. A flagged session appears when at least one event inside its analyzed span matches every active filter. Counts labeled as snapshot counts cover the full analysis. CSV still exports only matching event rows.
+A PDF can include the latest in-memory AI analysis for its dataset. Exporting reads the existing snapshot. A predicted-anomalous session appears when at least one event inside its analyzed span matches every active filter. Predictions are triage signals, not confirmed attacks. CSV still exports only matching event rows.
 
 ### Migrations, seed, and tests
 
