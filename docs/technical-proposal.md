@@ -1,477 +1,379 @@
 # CyberBee — Technical Proposal
 
-## 1. Introduction and Implemented Software Solution
 
-CyberBee is a cybersecurity teaching, training, and authentication-telemetry investigation platform built around isolated ingestion, strict secret sanitization, deterministic detection rules, unsupervised behavioral anomaly detection, and on-demand reporting. Its primary users are ECE students, instructors, and enterprise security trainees studying authentication attack patterns in controlled environments, as well as operators inspecting authentication telemetry from approved external applications.
+## 1. Introduction and Proposed Software Solution
 
-The implemented system supports three dataset provenance paths (`synthetic`, `cowrie`, and `external`):
-
-- **Isolated SSH Honeypot Telemetry (Core):** A contained Cowrie SSH service (`cowrie==3.1.10`) records controlled failed logins, simulated successful logins, and connection events without granting real shell access. A dedicated Python 3.12 collector reads Cowrie JSON-lines from a read-only volume, allowlists safe fields, strips passwords, deduplicates by SHA-256 fingerprint, and persists events into the `cowrie` dataset.
-- **Deterministic Synthetic Lab Fixtures (Core):** Database initialization seeds repeatable sessions into the `synthetic` dataset for classroom labs, rule testing, and behavioral analysis demonstrations.
-- **External Authentication Event Integration (Implemented Optional Extension):** Authorized external applications and web portals can push normalized authentication events over HTTP/JSON to dedicated `/api/v1/integrations/auth-events` endpoints using per-source Bearer tokens, routing each integration into an isolated `external` dataset.
-
-Across all datasets, authorized operators inspect UTC-normalized timelines, apply multi-attribute filters, review aggregated sessions, evaluate three deterministic rule-based findings (`F-01`–`F-03`), run the **mandatory AI Anomaly Detection module** (`session-iforest-v1` using scikit-learn `IsolationForest`), and export filtered CSV and PDF investigation reports.
-
----
+CyberBee is a planned cybersecurity teaching and enterprise-training platform focused on SSH authentication telemetry. A contained Cowrie honeypot will record controlled failed and simulated successful logins, plus connection/session events. A separate collector will sanitize and store events for timeline analysis, filtering, rule-based findings and export. The MVP does not capture real user credentials or provide real shell access. Its primary users are ECE students and instructors studying attack behavior, as well as company trainees participating in supervised cybersecurity exercises. Users will inspect event timelines, apply filters, review individual interactions and export investigation reports. The software architecture includes an optional AI grouping capability, but basic analysis and reporting must work without it. This proposal sets out requirements, data flow, deployment assumptions, test scenarios and proposed acceptance measures to guide the team’s subsequent implementation decisions.
 
 ## 2. Functional Requirements and User Workflows
 
-### 2.1 Functional Requirements
-
-| ID | Functional feature / behavior | Classification | Verification method |
+| ID | Functional feature / behavior | Priority | Verification method |
 | --- | --- | --- | --- |
-| **FR-01** | Record, normalize, deduplicate, and store authentication and session interactions from the isolated Cowrie SSH honeypot (`cowrie`) alongside seeded deterministic fixtures (`synthetic`), excluding passwords and raw secrets. | Core / Mandatory | Unit and integration tests (`test_normalize.py`, `test_foundation.py`, `test_dataset_sources.py`) plus isolated `ssh-client` verification. |
-| **FR-02** | Search, sort, and filter dataset events by inclusive UTC time range (`from`, `to`), `event_type`, `source_ip`, `username`, and outcome (`simulated_success`), with stable pagination (`page`, `page_size`, `order`) and dataset-scoped event detail lookup. | Core / Mandatory | API and frontend unit tests (`test_event_filters.py`, `Events.test.ts`). |
-| **FR-03** | Compute dataset-level overview summaries (event/session/outcome counts, UTC daily activity, top usernames, top source IPs) and aggregate events into chronological session timelines (`session_key`) with drill-down inspection. | Core / Mandatory | API and frontend unit tests (`test_summary.py`, `test_sessions.py`, `Overview.test.ts`, `Sessions.test.ts`). |
-| **FR-04** | Evaluate deterministic security rules (`F-01`, `F-02`, `F-03`) over dataset events with evidence event IDs, episode deduplication, source-aware descriptions (`cowrie`/`synthetic` vs `external`), and filter intersection semantics. | Core / Mandatory | Unit and API tests (`test_findings.py`, `Findings.test.ts`). |
-| **FR-05** | Train and execute unsupervised session-level behavioral anomaly detection (`session-iforest-v1`, Isolation Forest) per dataset via explicit background jobs, scoring held-out sessions on anonymized behavioral features and linking flagged sessions to timelines. | Core / Mandatory | Unit, database isolation, and API job tests (`test_anomalies.py`, `Analysis.test.ts`). |
-| **FR-06** | Generate on-demand CSV (with spreadsheet formula escaping) and PDF investigation reports (including active filters, event statistics, matching findings, and any completed AI analysis snapshot) scoped to active filters. | Core / Mandatory | Unit, API, PDF-extraction, and 10,000-row benchmark tests (`test_reports.py`, `Reports.test.ts`). |
-| **FR-07** | Ingest single or batched (up to 100) authentication events from approved external applications over HTTP/JSON with Bearer token authentication, source-bound dataset isolation (`external`), payload/rate limits, and secret-key rejection. | Optional Extension (Implemented) | Integration API, security, and end-to-end compatibility tests (`test_integrations.py`, `Datasets.test.ts`). |
+| FR-01 | Record and store authentication honeypot interactions, including timestamps, test source IPs, event types, login outcomes and activity details. | MVP | Generate controlled login events; verify capture and persistence in stored logs. |
+| FR-02 | Search and filter events by date, time, event type and source IP address. | MVP | Apply search terms and filters; compare displayed matches with expected records. |
+| FR-03 | Display the event timeline chronologically and allow inspection of individual event details. | MVP | Load sample events; verify ordering and displayed fields. |
+| FR-04 | Generate investigation reports summarizing honeypot activity and export findings in supported formats such as CSV or PDF. | MVP | Export a report and compare its content with selected source records. |
+| FR-05 | Optionally classify or group related events using AI to highlight suspicious activity patterns. | Optional / feasibility dependent | If implemented, assess grouping and classifications against a labelled test sample. |
 
-### 2.2 User Workflows
+## User Workflow 1 — ECE Learner Investigates a Simulated Event
 
-#### Workflow 1 — ECE Learner Investigates SSH Honeypot or Synthetic Activity
+1.  Open CyberBee and select a prepared authentication honeypot dataset.
+2.  View the timeline and identify authentication activity.
+3.  Filter by date, event type or source IP address.
+4.  Inspect a selected event, including its recorded login outcome.
+5.  Examine suspicious interactions and their sequence.
+6.  Generate and export an investigation report.
 
-1. Sign in to CyberBee using the local operator account and select **Synthetic Demo Data** or **Cowrie Captured Events** on the **Datasets** view.
-2. Review **Overview** metrics, UTC daily activity, and top usernames/source IPs; drill down into **Events**.
-3. Filter events by UTC time window, event type, source IP, username, or outcome, and inspect individual event details.
-4. Open **Sessions** to examine the chronological sequence of attempts within a `session_key`.
-5. Review **Findings** (`F-01`–`F-03`) and trigger **AI Analysis** (`Run analysis`) to train `session-iforest-v1` on earlier baseline sessions and flag anomalous held-out sessions, opening flagged session timelines directly.
-6. Export a filtered **CSV** event dataset or **PDF** investigation summary containing matching events, rule-based findings, and the completed AI analysis snapshot.
+Expected output: An investigation report summarizing the suspicious activities identified in the simulated dataset.
 
-**Expected output:** A reproducible, filter-consistent CSV or PDF investigation report traceable to stored evidence events and session timelines.
+## User Workflow 2 — Company Trainee Investigates the Same Dataset
 
-#### Workflow 2 — Company Trainee Evaluates Patterns Across Datasets
-
-1. Open CyberBee and select the assigned training dataset.
-2. Inspect **Overview** distributions and **Events** timelines to identify concentrated login bursts.
-3. Cross-reference deterministic rule alerts on **Findings** (e.g., `F-03` simulated login success after repeated failures) with statistical outliers on **AI Analysis**.
-4. Inspect linked evidence events and session timelines to distinguish routine behavior from unusual activity.
-5. Download a PDF report for training review.
-
-**Expected output:** A structured security report distinguishing rule-triggered episodes, statistical anomalies, and dataset provenance limitations.
-
-#### Workflow 3 — External Application Telemetry Ingestion & Analysis (Optional Extension)
-
-1. Configure an approved client in `INTEGRATION_CLIENTS_JSON` with a unique `source_id`, `dataset_name`, and hashed Bearer token (`token_sha256` or PBKDF2 `token_hash`).
-2. External server-side code submits normalized authentication events (without passwords, tokens, or cookies) to `POST /api/v1/integrations/auth-events` or `/batch`.
-3. CyberBee validates the token, source binding, HTTPS requirement (outside localhost), payload size, and secret-free schema, then routes events into the dedicated `external` dataset (`uuid5(EXTERNAL_DATASET_NAMESPACE, source_id)`).
-4. An operator signs in to the dashboard and investigates the external dataset using **Overview**, **Events**, **Sessions**, **Findings** (with external-appropriate terminology), **AI Analysis**, and **Reports**.
-
-**Expected output:** External authentication telemetry stored cleanly in an isolated `external` dataset and fully supported across all investigation views and exports.
-
----
+1.  Open CyberBee and select the same prepared dataset.
+2.  Review the timeline to identify unusual activity.
+3.  Search and filter events to investigate particular authentication attempts.
+4.  Examine individual records and potential patterns.
+5.  Prepare an investigation summary based on the observed activity.
+6.  Generate and export a report for training assessment or review.
+Expected output: A structured cybersecurity investigation report containing relevant events, observations and findings.
 
 ## 3. Non-Functional and Performance Requirements
 
-The table below distinguishes **verified automated checks** in the repository from **operational targets** requiring manual lab benchmarking.
+The following targets are proposed for validation, not measured results.
 
-| ID | Quality attribute | Target / implemented behavior | Verification status |
+| ID | Quality attribute | Proposed target | Measurement method |
 | --- | --- | --- | --- |
-| **NFR-01** | Ingestion & normalization fidelity | Allowlist safe fields only; normalize all timestamps to UTC; strip/reject secrets; idempotent SHA-256 deduplication; proposed ≥ 90% live scripted SSH capture accuracy. | **Partially verified:** Normalization, secret stripping, and replay deduplication are verified in `test_normalize.py`, `test_foundation.py`, `test_dataset_sources.py`, and `test_integrations.py`. End-to-end ≥ 90% live Cowrie capture rate remains an operational lab validation target. |
-| **NFR-02** | Query & filter performance | Display filtered results within 3 seconds for 10,000 events, backed by composite PostgreSQL B-tree indexes (`ix_event_recent`, `ix_event_type_time`, `ix_event_session`, `ix_event_ip_time`) and `REPEATABLE READ` snapshot pagination. | **Target (functional tests only):** Filter correctness, tie-breaking, pagination, and snapshot isolation are verified in `test_event_filters.py` and `test_summary.py`; 10,000-row query latency benchmarking is not automated in pytest and remains a proposed target. |
-| **NFR-03** | Report generation latency | Generate CSV and PDF reports within 10 seconds for 10,000 events. | **Verified:** `test_export_performance_10000_events` (`backend/tests/test_reports.py`) inserts 10,000 events across 100 sessions and asserts both CSV and PDF exports complete in `<= 10.0` seconds with exact row and summary counts. |
-| **NFR-04** | Access control & transport security | 100% of unauthorized dashboard and integration requests blocked; same-origin checks (`403`) on state-changing UI calls; Bearer auth, non-local HTTPS enforcement (`403`), rate limiting (`429`), payload limit (`413`), and secret rejection (`422`) on integration endpoints. | **Verified:** Automated tests in `test_foundation.py`, `test_anomalies.py`, `test_findings.py`, `test_reports.py`, `test_sessions.py`, and `test_integrations.py`. |
-| **NFR-05** | Dataset & source isolation | Zero cross-dataset leakage across `synthetic`, `cowrie`, and per-source `external` datasets; collector locked to `COWRIE_DATASET_ID`; migration guard against unknown `source_type` values. | **Verified:** Automated tests in `test_dataset_sources.py`, `test_event_filters.py`, `test_findings.py`, `test_sessions.py`, `test_reports.py`, `test_anomalies.py`, and `test_integrations.py`. |
-| **NFR-06** | AI reproducibility & non-blocking execution | Single background worker (`ThreadPoolExecutor(max_workers=1)`); `GET` endpoints never train; deterministic `random_state=42` and sorted session inputs; strict baseline/quiet-period guards. | **Verified:** Automated tests in `test_anomalies.py`. |
+| NFR-01 | Log accuracy | At least 90% of scripted authentication events logged correctly (proposed). | Compare the scripted attempts with stored records. |
+| NFR-02 | Search performance | Results displayed within 3 seconds for 10,000 events (proposed). | Time multiple search and filter requests. |
+| NFR-03 | Report generation | Reports generated within 10 seconds for 10,000 events (proposed). | Measure report generation using sample datasets. |
+| NFR-04 | Security | 100% of unauthorized dashboard access test cases blocked (proposed). | Test application login and permissions separately from the honeypot login endpoint. |
+| NFR-05 | Dataset isolation | Zero events assigned to or returned under the wrong dataset (proposed). | Load two datasets with distinct events; verify all API results are scoped by dataset ID. |
 
----
+## 4. Software Architecture, Data Flow and Runtime Assumptions
 
-## 4. Software Architecture, Data Flow and Runtime Environment
+### 4.1 Proposed Software Architecture Diagram
 
-### 4.1 Implemented Software Architecture Diagram
+Figure 1 presents the proposed pipeline. It remains a design view, not a deployed system. The isolated test area contains the authentication honeypot, while the optional AI component is outside the core reporting path.
 
-Figure 1 illustrates CyberBee's implemented multi-zone Docker Compose architecture, both live ingestion paths (Cowrie SSH collector and External Authentication Integration API), dataset source routing, deterministic and AI analysis modules, and on-demand reporting.
+![Software Architecture](img/software-architecture.png)
 
-```mermaid
-flowchart LR
-    subgraph Zone1["Zone 1: ssh-lab (internal: true, isolated gateway)"]
-        SSHClient["ssh-client (alpine + openssh-client -N)"] -->|"SSH :2222 (no shell)"| Cowrie["cowrie 3.1.10 (no host ports)"]
-        Cowrie -->|"JSON lines"| CowrieVol[("cowrie-logs volume")]
-    end
-
-    subgraph Zone2["Zone 2: data (internal: true)"]
-        CowrieVol -->|":ro mount"| Collector["collector (Python 3.12 worker)"]
-        Collector -->|"normalize + SHA-256 dedup -> cowrie dataset"| DB[("PostgreSQL 16 (datasets, events)")]
-        Migrate["migrate (Alembic 0001-0004 + seed.py)"] -->|"schema + synthetic/cowrie datasets"| DB
-    end
-
-    subgraph Zone3["Zone 3: web + loopback API"]
-        ExtApp["External App (Optional Extension)"] -->|"HTTPS / localhost HTTP + Bearer Token"| Backend
-        Operator["Operator Browser (127.0.0.1:5173)"] --> Frontend["frontend (React 19 + Vite 6)"]
-        Frontend -->|"/api proxy"| Backend["backend (FastAPI + Uvicorn, 127.0.0.1:8000)"]
-    end
-
-    subgraph BackendCore["Backend Services (backend/app)"]
-        direction TB
-        Auth["Operator Cookie Auth (PBKDF2 + Origin Check)"]
-        ExtIngest["Integration Auth, Rate Limiter, Secret Filter -> external dataset"]
-        QuerySvc["Summary, Event Filter & Session Aggregation (REPEATABLE READ)"]
-        Rules["Deterministic Findings Engine (F-01, F-02, F-03)"]
-        AI["AI Anomaly Detection (Isolation Forest session-iforest-v1 + AnalysisJobs)"]
-        Reports["On-Demand CSV & ReportLab PDF Exporter"]
-    end
-
-    Backend --- BackendCore
-    Backend <-->|"SQLAlchemy 2 + psycopg"| DB
-```
-
-*Figure 1. CyberBee implemented software architecture and network isolation boundaries.*
+*Figure 1. CyberBee software architecture (contributed by Sarthak).*
 
 ### 4.2 Software Components
 
-| Component | Purpose | Input | Output | Implemented technology |
+| Component | Purpose | Input | Output | Candidate software |
 | --- | --- | --- | --- | --- |
-| **Cowrie SSH Honeypot (`cowrie`)** | Emulates an isolated SSH login endpoint (`tcp:2222`), recording connection and login events without SFTP, forwarding, telnet, or host ports. | Controlled SSH traffic from `ssh-client` | `cowrie.json` JSON-lines log | Cowrie `3.1.10` (`python:3.12-slim`) |
-| **Cowrie Log Collector (`collector`)** | Tails `cowrie.json` safely, allowlists event fields, strips passwords, normalizes UTC timestamps, computes SHA-256 fingerprints, and inserts into `cowrie`. | Read-only Cowrie JSON-lines | Deduplicated `events` rows (`COWRIE_DATASET_ID`) | Python 3.12 (`collector/app/worker.py`, `normalize.py`) |
-| **External Integration API (`integrations`)** | *Optional extension:* Authenticates server-side clients via Bearer tokens, enforces HTTPS/rate/size limits, rejects secrets, and routes to isolated `external` datasets. | HTTP/JSON single or batch (`<= 100`) auth events | `events` rows in `external` dataset + JSON receipt | FastAPI (`api/integrations.py`, `services/integrations.py`) |
-| **Relational Storage (`db`)** | Persists datasets and normalized events in a strict two-table schema with composite indexes and `ON DELETE CASCADE`. | Normalized records & queries | Scoped rows (`REPEATABLE READ` reads) | PostgreSQL 16, SQLAlchemy `2.0.41`, Alembic `1.16.2` |
-| **Deterministic Findings (`findings`, `investigation`)** | Recomputes rule-based alerts (`F-01`–`F-03`) on demand with merged rolling windows, source-aware wording, and filter matching by evidence intersection. | Dataset events + active filters | Structured findings & rule metadata | Python 3.12 (`services/findings.py`, `investigation.py`) |
-| **AI Anomaly Detection (`anomalies`)** | **Mandatory module:** Trains `IsolationForest` (`session-iforest-v1`) on earlier baseline sessions and scores newer held-out sessions on 6 behavioral features. | Dataset authentication sessions (`>= 35`, 30m quiet period) | In-memory `Analysis` snapshot of scored anomalies | `scikit-learn==1.7.2`, `ThreadPoolExecutor` (`services/anomalies.py`) |
-| **Report Exporter (`reports`)** | Generates filtered CSV exports (formula-escaped) and ReportLab PDF reports (embedding summary, findings, and ready AI snapshot). | Filtered events, findings, optional AI snapshot | Streamed `text/csv` or `application/pdf` bytes | Python `csv`, `reportlab==4.4.0`, `fonts-wqy-zenhei` |
-| **Web Dashboard (`frontend`)** | Local operator SPA providing login, dataset switcher, overview charts, event filtering, session timelines, findings, AI analysis, and report downloads. | FastAPI `/api/v1` JSON & blob responses | Interactive investigation UI | React `19.1.0`, TypeScript `5.8.3`, Vite `6.4.1` |
+| Isolated Authentication Honeypot Service | Simulates a login endpoint and captures authorized test authentication activity without exposing a real shell. | Controlled test login traffic | Authentication attempts, outcomes and service logs | Cowrie SSH only |
+| Event/Log Collector | Receives and normalizes honeypot records. | Honeypot events and service logs | Structured events | Python 3.12 |
+| Log Storage | Persists event records for later review. | Structured events | Stored records | PostgreSQL 16 FastAPI + deterministic |
+| Analysis/Processing | patterns. | Stored records | Report-ready findings | rules |
+| Optional AI Grouping | Groups or summarizes related findings, if feasible. | Analysis findings | Optional grouped findings | Not in MVP |
+| Web Dashboard & Reports | Presents findings and exports reports to authorized users. | Report-ready data and optional groups | Web views and exported reports | React + FastAPI exports |
 
-### 4.3 Data Flow, Dataset Routing, and Analysis Relationship
+### 4.3 Data Flow and Interfaces
 
-1. **Source-Based Dataset Routing (`backend/app/dataset_sources.py`):**
-   - `synthetic` (`5d5c596f-e689-47c6-961a-c23471f7da41` — *Synthetic Demo Data*): Populated idempotently by `backend/app/seed.py` (120 baseline `synthetic-*` events + 65 `behavior-demo-*` sessions).
-   - `cowrie` (`cf74725d-43e0-448a-8d0e-f06a0dbfa5c9` — *Cowrie Captured Events*): Populated exclusively by `collector/app/worker.py`, which validates `require_dataset_source(..., "cowrie")` at startup and ignores any `dataset_id`/`source_type` fields in raw logs.
-   - `external` (`uuid5(EXTERNAL_DATASET_NAMESPACE, source_id)`): Dynamically provisioned and verified by `ensure_external_dataset` for each authenticated `source_id` configured in `INTEGRATION_CLIENTS_JSON`.
-2. **Normalization and Storage:** All three paths store records in the unified `events` table with UTC `occurred_at`, canonical `source_ip`, optional `username`, `simulated_success` (`True`/`False`/`None`), and `UNIQUE(dataset_id, fingerprint)` idempotency.
-3. **Rule-Based Findings vs. Isolation Forest AI Module:**
-   - **Rule-Based Findings (`F-01`, `F-02`, `F-03`)** run deterministically on demand when `/findings` or `/export?format=pdf` is requested. They merge overlapping rolling failure bursts or failure-then-success sequences and adapt titles/disclaimers depending on whether `source_type == "external"` (real application outcomes) or `cowrie`/`synthetic` (honeypot/simulated outcomes).
-   - **AI Anomaly Detection (`session-iforest-v1`)** operates at the **session level** (`session_key`) rather than individual rolling IP/username windows. When triggered via `POST /api/v1/datasets/{id}/anomalies/train`, a background worker fits an unsupervised Isolation Forest on the older ~80% of eligible sessions and scores the newer ~20% held-out sessions. Results are stored per dataset in an in-memory `AnalysisJobs` snapshot, surfaced in the **AI Analysis** tab with direct links to **Sessions**, and automatically included in **PDF** exports when `status == "ready"` and an event in the flagged session's analyzed span matches the active filters.
-   - The two layers are **complementary and independent**: AI scores do not alter rule-based findings, and an anomalous score indicates statistical behavioral deviation rather than a confirmed attack.
+1.  An approved simulated authentication attempt reaches the isolated honeypot, which records an event
+without authenticating a user to a real host.
+2.  The Event/Log Collector receives and normalizes the event.
+3.  Log Storage persists the structured record for later review.
+4.  Analysis/Processing reads stored records and creates report-ready findings.
 
-### 4.4 Selected Technology Stack
+5.  The dashboard presents findings to authorized viewers; optional AI grouping may add summarized
+findings. The interface formats are specified for implementation: Cowrie JSON-lines as source, sanitized normalized records in PostgreSQL, JSON responses for the API, and CSV/PDF for exports.
 
-| Layer | Implemented stack & pinned versions | Rationale & responsibility |
+| From | To | Data exchanged | Proposed format |
+| --- | --- | --- | --- |
+| Honeypot Service | Event/Log Collector | Authentication events and service logs | Log entry |
+| Event/Log Collector | Log Storage | Structured events, including timestamp and event type | JSON event |
+| Log Storage | Analysis/Processing | Stored event records | Structured records |
+| Analysis/Processing | Web Dashboard & Reports | Findings and event counts | JSON summary |
+| Analysis/Processing | Optional AI Grouping | Findings to group (if enabled) | List of findings |
+| Optional AI Grouping | Web Dashboard & Reports | Grouped findings (if enabled) | JSON summary |
+
+Software boundaries. All honeypot traffic is limited to authorized clients in an isolated test environment. The honeypot login surface and the dashboard’s user authentication serve different purposes: the former collects simulated attempts; the latter protects access to logs and reports. Logs and exports must be accessible only to approved users and processes. The test environment must not expose campus, thirdparty or production systems.
+
+### 4.4 Runtime Assumptions
+
+Use an existing team computer to run isolated Docker Compose services: Cowrie, a Python log collector, a FastAPI backend, PostgreSQL and a React frontend. Detailed isolation and configuration are specified in Sections 4.5–4.7 and 12; no new physical hardware is required.
+
+### 4.5 Selected Technology Stack
+
+The following choices define the MVP implementation baseline. They are selected design choices, not claims that software has been built or tested. Compatible releases are to be pinned in the repository lockfiles when installation starts.
+
+| Layer | Selected implementation | Reason / fixed responsibility |
 | --- | --- | --- |
-| **SSH honeypot** | Cowrie `3.1.10` (`python:3.12-slim`), `openssh-client` (`alpine:3.22`) | Isolated SSH-only emulation (`ttylog=false`, `sftp_enabled=false`, `forwarding=false`, `telnet` disabled) with synthetic lab client (`ssh -N`). |
-| **Collector** | Python 3.12 (`collector/app/worker.py`, `normalize.py`) | Polls read-only `cowrie.json` (inode/truncation-safe), enforces 64 KiB max line length, allowlists 3 Cowrie event types, drops passwords, inserts idempotently. |
-| **Backend API** | FastAPI `0.115.14`, Uvicorn `0.34.3`, `itsdangerous==2.2.0` | REST endpoints under `/api/v1`, Pydantic validation, signed `HttpOnly` operator cookies, and external integration auth/rate limiting. |
-| **AI / ML module** | `scikit-learn==1.7.2` (`IsolationForest`) | Unsupervised session anomaly detection (`session-iforest-v1`) using deterministic parameters and pure behavioral features. |
-| **Database** | PostgreSQL `16`, SQLAlchemy `2.0.41`, `psycopg[binary]==3.2.9`, Alembic `1.16.2` | Strict two-table schema (`datasets`, `events`), `INET`/`JSONB` types, composite indexes, and `REPEATABLE READ` snapshot reads. |
-| **Reporting** | Python `csv`, `reportlab==4.4.0`, `fonts-wqy-zenhei`, `pypdf==6.4.0` (test verification) | On-demand CSV (formula-escaped) and multi-page UTF-8/CJK-capable PDF generation without storing report files. |
-| **Frontend** | React `19.1.0`, TypeScript `5.8.3`, Vite `6.4.1`, Node `22-slim` | Hash-routed SPA (`Datasets`, `Overview`, `Events`, `Sessions`, `Findings`, `AI Analysis`, `Reports`) with strict UTC formatting. |
-| **Testing & CI** | `pytest==8.4.0`, `httpx==0.28.1`, `vitest==3.2.6`, GitHub Actions | Automated backend, collector, and frontend unit/integration suite executed inside the Compose stack on push/PR (`.github/workflows/foundation.yml`). |
+| SSH authentication honeypot | Cowrie, SSH-only, low-/medium-interaction emulated service | Produces structured login success/failure and session events; prohibit real shell access and non-test exposure. |
+| Ingestion | Python 3.12 worker | Reads Cowrie JSON lines, allowlists fields, removes passwords, deduplicates and inserts events. |
+| API and analysis | Python 3.12, FastAPI, Pydantic | REST endpoints, input validation, filtered queries, summaries and three deterministic alert rules. |
+| Database | PostgreSQL 16, SQLAlchemy 2, Alembic | Exactly two application tables: datasets and events. PostgreSQL JSONB stores safe optional event attributes. |
+| Frontend | React + TypeScript + Vite | Local dashboard: datasets, overview, events/timeline, session view, findings and report export. |
+| Reporting | CSV (Python csv) and PDF (ReportLab) | Generated on demand; no reports table or persistent generated files. |
+| Orchestration | Docker Compose | Isolated Cowrie/test-client network; API and UI bound to localhost; PostgreSQL internal only. |
+| Tests | pytest + HTTPX; Playwright for E2E | Repeatable unit, integration, and user-workflow tests. |
+| Work management | GitHub and GitHub Projects | One repository, issues, pull requests, required review and documented test evidence. |
 
-### 4.5 Deployment Boundary and Security Design
+### 4.6 Deployment Boundary and Security Design
 
-Docker Compose (`compose.yaml`) enforces three isolated network zones:
-- **`ssh-lab` (`internal: true`, `gateway_mode_ipv4: isolated`)**: Attaches only `cowrie` and the on-demand `ssh-client` (`profiles: [lab]`). `cowrie` runs with `cap_drop: [ALL]`, `no-new-privileges:true`, `logging: driver: none`, and zero host port bindings.
-- **`data` (`internal: true`)**: Connects `db`, `migrate`, `collector`, and `backend`. PostgreSQL has no host port mapping; `collector` mounts `cowrie-logs` read-only (`:ro`).
-- **`web` + loopback bindings**: `frontend` (`127.0.0.1:5173`) and `backend` (`127.0.0.1:8000`) bind strictly to IPv4 loopback on the host.
+The architecture uses three logical zones: (1) isolated SSH test network for Cowrie and an authorized test client, (2) internal service network for collector/API/database, and (3) localhost-only web access for the developer. The SSH service listens on container port 2222, and the test client connects within the isolated environment. Set the dedicated Docker test network to internal: true, attach only Cowrie and the test client to it, and attach the collector through a separate internal service network. No router port forwarding, public IP bindings, campus scanning, proxy-to-real-host mode or production target is permitted. Configure Cowrie test-only authentication policy with deterministic sample credentials for the authorized acceptance fixtures. Cowrie login success means a simulated authentication outcome only. It never authenticates the visitor to CyberBee’s dashboard or grants access to the actual operating system. The application uses one local demonstration account loaded from environment secrets; it is deliberately not a multi-user enterprise identity platform.
 
-Dashboard authentication uses a single local operator account (`DEMO_USERNAME`, PBKDF2-SHA256 `DEMO_PASSWORD_HASH` with 600,000 iterations) stored in `.env`, completely separate from both Cowrie's synthetic test credentials (`cyberbee-lab` / `synthetic-lab-only` in `honeypot/config/userdb.txt`) and external integration Bearer tokens (`INTEGRATION_CLIENTS_JSON`).
+### 4.7 Event Processing and Failure Handling
 
-### 4.6 Event Processing and Failure Handling
+| Step | Specified behavior | If it fails |
+| --- | --- | --- |
+| Input | Use Cowrie JSON logging; read newline-delimited objects in chronological source order. | Malformed lines are counted and skipped with a safe diagnostic. |
+| Normalize | Allowlist eventid, timestamp, session, src_ip, username, protocol and selected metadata. Drop password, key material, raw commands and unnecessary identifiers. | Reject bad timestamp, missing session or unsupported protocol. |
+| Deduplicate | Compute a SHA-256 fingerprint from dataset_id + canonical safe event data; UNIQUE(dataset_id,fingerprint). | Duplicate records do not create new rows. |
+| Persist | Write normalized event records with PostgreSQL transaction; re-read from start after restart (safe because of unique fingerprints). | Roll back and retry on transient database faults. |
+| Analyze | Compute findings from stored events on demand; no model training or AI inference in MVP. | Show a clear error or empty result, not fabricated findings. |
+| Output | Restrict dashboard/API to local authorized operator; sanitize CSV/PDF exports. | No leaking stack trace or secrets. |
 
-| Stage | Cowrie Collector Path | External Auth API Path | Failure / fault handling |
-| --- | --- | --- | --- |
-| **Input** | Tails `cowrie.json` line by line (`<= 65536` bytes); handles log rotation/truncation by inode & size check. | Accepts `POST` JSON (`<= 131072` bytes default) after Bearer auth, HTTPS check, and sliding-window rate limit. | Oversized Cowrie lines discarded; API returns `401`, `403`, `413`, `422`, or `429` (`Retry-After`). |
-| **Sanitize & Normalize** | Allowlists `cowrie.session.connect`, `cowrie.login.failed`, `cowrie.login.success`; drops passwords/commands; converts timestamp to UTC. | Deep-scans raw JSON for forbidden secret keys (`password`, `token`, `cookie`, `secret`, etc.); validates IP, UTC timestamp, `allowed_metadata_keys`. | Malformed Cowrie lines skipped; invalid or secret-bearing external payloads rejected with `422`. |
-| **Deduplicate & Route** | `SHA-256(json([eventid, session, utc_iso, src_ip, username]))`; always routed to `COWRIE_DATASET_ID`. | `SHA-256(json([source_id, external_event_id]))`; routed to `uuid5(EXTERNAL_DATASET_NAMESPACE, source_id)`. | `ON CONFLICT (dataset_id, fingerprint) DO NOTHING`; external API returns `200` (`duplicate`) vs `201` (`created`). |
-| **Persist** | Retries transient PostgreSQL connection errors every 2s until `stop` event. | Transactional insert with `ensure_external_dataset`; returns `503 Database unavailable` on DB errors. | No partial batch writes committed on failure. |
-| **Analyze** | Recomputes rules `F-01`–`F-03` on demand; trains/scores `session-iforest-v1` asynchronously on operator request. | Same rules (with external outcome phrasing) + `session-iforest-v1` over `simulated_success IS NOT NULL` events. | Insufficient AI data sets `status: "insufficient_data"`; analysis errors surface safe message without crash. |
-| **Output** | Operator UI views + on-demand CSV/PDF downloads. | Same UI views & exports with `external` provenance badges and disclaimers. | Generic error JSON responses; no stack traces, secrets, or raw passwords exposed. |
+## 5. Proposed Test Setup and Test Scenarios
 
----
+The test environment comprises a permitted test client, isolated Cowrie SSH service, log collector, local PostgreSQL database, FastAPI service and browser dashboard. Use only synthetic credentials and project-authorized traffic. Test input is generated in the approved sandbox only.
 
-## 5. Test Setup and Verification Scenarios
+### 5.1 Functional Test Scenarios
 
-All automated tests run inside the isolated Compose stack using synthetic credentials, documentation IP ranges (`192.0.2.0/24`, `198.51.100.0/24`, `2001:db8::/32`), and temporary test datasets cleaned up after execution. No tests connect to external networks or production systems.
-
-### 5.1 Implemented Test Scenarios
-
-| ID | Scope / Scenario | Verification implementation | Verified outcome |
-| --- | --- | --- | --- |
-| **T-01** | Cowrie ingestion, secret stripping, replay deduplication & source routing | `collector/tests/test_normalize.py`, `test_foundation.py`, `test_dataset_sources.py` | Only allowlisted Cowrie events persist to `COWRIE_DATASET_ID`; passwords/nested tokens dropped; replays create zero duplicates; invalid lines skipped. |
-| **T-02** | Event filtering, sorting, pagination & safe fields | `backend/tests/test_event_filters.py`, `frontend/src/pages/Events.test.ts` | Combined filters, tie-breaking sort before pagination, `400`/`422` validation, `404` cross-dataset rejection, and zero secret leakage verified. |
-| **T-03** | Dataset summary & chronological session timelines | `backend/tests/test_summary.py`, `test_sessions.py`, `Overview.test.ts`, `Sessions.test.ts` | UTC daily aggregation, `REPEATABLE READ` snapshot consistency, slash-containing `session_key` routing, and deterministic event ordering verified. |
-| **T-04** | Deterministic rules (`F-01`–`F-03`) & CSV/PDF reporting | `backend/tests/test_findings.py`, `test_reports.py`, `Findings.test.ts`, `Reports.test.ts` | Exact rolling-window boundaries, overlapping merge/split, CSV formula escaping, UTF-8/CJK PDF rendering, and 10,000-row export `<= 10s` verified. |
-| **T-05** | Operator auth, same-origin protection & dataset isolation | `backend/tests/test_foundation.py`, `frontend/src/App.test.ts` | `401` unauthenticated blocks, `403` cross-origin rejections, `HttpOnly`/`SameSite=Strict` cookie flags, and strict dataset scoping verified. |
-| **T-06** | AI Anomaly Detection (`session-iforest-v1`) | `backend/tests/test_anomalies.py`, `frontend/src/pages/Analysis.test.ts` | Independent labeled holdout flags `5/5` unusual bursts with `<= 3/10` ordinary false positives; order-invariance, quiet-period/minimum guards, `409` concurrent job rejection, and PDF snapshot integration verified. |
-| **T-07** | External Authentication Integration API | `backend/tests/test_integrations.py`, `frontend/src/pages/Datasets.test.ts` | Bearer token (`token_sha256` & PBKDF2 `token_hash`), `403` source mismatch & non-local HTTP rejection, `413`/`429`, `422` secret rejection, UTC normalization, batch deduplication, and full Findings/Sessions/Reports compatibility verified. |
-
-### 5.2 Test Data Sources and Safeguards
-
-- **Seeded Synthetic Fixtures (`backend/app/seed.py`):** 120 baseline login events (`synthetic-00`..`synthetic-14`) plus 65 behavioral demo sessions (`behavior-demo-00`..`behavior-demo-64`, including 5 late high-rate burst sessions in the held-out split) in `SYNTHETIC_DATASET_ID`.
-- **Controlled Cowrie Lab Traffic (`ssh-client`):** Manual verification via `docker compose run --rm --build ssh-client` using `cyberbee-lab` with `synthetic-lab-only` (simulated success) or `synthetic-incorrect` (failure).
-- **Synthetic External Client Demo (`examples/external_auth_demo.py`) & Pytest Fixtures:** Generates synthetic failure bursts + success flows and a 10,000-event report benchmark fixture without any real user credentials.
-
-**Security Safeguards:** Network isolation (`ssh-lab` and `data` marked `internal: true`), non-root container users (`10001`, `cowrie`, `node`), capability dropping on `cowrie`, deep secret-key filtering on external payloads, and `Cache-Control: no-store` on exported reports.
-
----
-
-## 6. Measurement Criteria and Verification Status
-
-The table below separates **verified automated test assertions** present in the repository from **unautomated operational targets**. *(Note: During this documentation update, test coverage and assertions were audited directly in the repository source; no live Docker test run was executed in this session.)*
-
-| Related IDs | Metric | Threshold / assertion | Status in codebase | Evidence source |
+| ID | Objective / input | Planned procedure | Expected result | Safeguard |
 | --- | --- | --- | --- | --- |
-| **FR-01; NFR-01; T-01** | Normalization & deduplication fidelity | 100% password/secret stripping; 0 replay duplicates | **Automated in CI** | `test_normalize.py`, `test_foundation.py`, `test_dataset_sources.py` |
-| **NFR-01** | Live scripted SSH capture rate | ≥ 90% of scripted attempts captured | **Operational target (manual)** | Manual `ssh-client` procedure in `README.md` |
-| **FR-02; NFR-02; T-02** | Filter correctness | 100% exact match on combined filters & tie-breaking | **Automated in CI** | `test_event_filters.py`, `Events.test.ts` |
-| **NFR-02** | Search/filter latency (10,000 events) | ≤ 3 seconds | **Proposed target (unbenchmarked)** | Indexed SQL queries; no automated 10k query timer test |
-| **FR-04; NFR-03; T-04** | Report export fidelity & latency (10,000 events) | ≤ 10 seconds for CSV and PDF; 10,000 exact rows/counts | **Automated in CI** | `test_export_performance_10000_events` (`test_reports.py`) |
-| **FR-05; NFR-06; T-06** | Isolation Forest holdout evaluation | 5/5 synthetic bursts flagged; ≤ 3/10 ordinary false positives; order-invariant | **Automated in CI (fixture-scoped)** | `test_isolation_forest_evaluates_independent_labeled_holdout` (`test_anomalies.py`) |
-| **FR-07; NFR-04; T-07** | External auth security & ingestion | `401`/`403`/`413`/`422`/`429` enforced; UTC normalization & dedup verified | **Automated in CI** | `test_integrations.py` |
-| **NFR-04; NFR-05; T-05** | Access control & dataset isolation | 100% unauthorized blocked; 0 cross-dataset leaks | **Automated in CI** | `test_foundation.py`, `test_dataset_sources.py`, `test_findings.py`, `test_sessions.py` |
+| T-01 | Simulated accepted and rejected SSH authentication attempts. | Generate controlled attempts; submit to isolated honeypot; check logs. | Each attempt produces an event with available timestamp and outcome; no real shell is provided. | Synthetic credentials; no outside targets. |
+| T-02 | Filtering by multiple event attributes. | Prepare varied records; apply dashboard filters; compare results. | Only matching events are displayed. | Controlled data and authorized access. |
+| T-03 | Chronological event timeline. | Load records with different timestamps; inspect ordering. | Correct chronological order and event details. | No personal data. |
+| T-04 | Report export based on stored events. | Select events; export report; compare against source records. | No missing or duplicated records. | Authorized exports only. |
+| T-05 | Application access and environment isolation. | Test authorized and unauthorized dashboard accounts; check network boundaries. | Permissions enforced and test area isolated. | All checks inside authorized test setup. |
 
-*(Note: Browser-based Playwright E2E tests from the original planning proposal were not adopted; frontend verification is implemented via Vitest unit/component tests and TypeScript compilation `tsc --noEmit && vite build`.)*
+### 5.2 Planned Data Sources
 
----
+Scripted authentication interactions are the primary test input. Authorized historical honeypot traces and appropriately licensed public cybersecurity datasets may supplement them after review.
+
+| ID | Data source | Preparation and use | Expected result | Safeguard |
+| --- | --- | --- | --- | --- |
+| D-01 | Simulated SSH login activity | Prepare synthetic successful/unsuccessful authentication outcomes; send controlled attempts; review event records. | Login attempts and outcomes recorded with timestamps. | No genuine passwords or external logins. |
+| D-02 | Honeypot service event logs | Generate and collect activity logs; review normalization. | Log entries converted to structured records. | Keep honeypot isolated; avoid real user data. |
+| D-03 | Public cybersecurity datasets | Check source/license; select relevant records; prepare for analysis. | Approved usable analysis records. | Honor license and usage restrictions. |
+| D-04 | Previously collected honeypot traces | Obtain authorization; review fields; sanitize and prepare. | Approved historical records suitable for pattern analysis. | Remove sensitive information. |
+| D-05 | Simulated security events | Prepare varied event types/timestamps; submit for processing; review records. | Details available for timeline and filtering. | Synthetic records without personal data. |
+
+### 5.3 Security Safeguards
+
+All tests are restricted to an authorized isolated environment, with controlled clients and synthetic credentials. The system will not use real targets or production networks. Logs and exported reports will be access-controlled, and records must be screened for sensitive content.
+
+| ID | Safeguard test | Planned check | Expected result | Protection |
+| --- | --- | --- | --- | --- |
+| S-01 | Environment isolation | Review virtual network separation and exposed services. | No path to production or unauthorized external networks. | Restricted virtual networking. |
+| S-02 | Dashboard user access control | Try authorized and unauthorized application accounts. | Only permitted access succeeds. | Authentication and access permissions. |
+| S-03 | Sensitive data protection | Inspect events for real credentials or personal data. | No real passwords or unnecessary personal information retained. | Synthetic test values; sanitization. |
+| S-04 | Safe authentication interactions | Send controlled simulated login attempts; review captured events. | Events recorded without affecting real systems or granting a usable shell. | Approved client and isolated environment. |
+| S-05 | Log and report protection | Test permissions on stored logs and reports. | Only authorized users can access or export records. | Restrict log and export access. |
+
+## 6. Measurement Criteria and Acceptance Tests
+
+These are proposed MVP pass/fail thresholds linked to the preceding requirements and tests. No acceptance tests have yet been executed.
+
+| Related IDs | Metric | Calculation / observation | Proposed pass threshold | Evidence |
+| --- | --- | --- | --- | --- |
+| FR-01; NFR-01; T-01; D-01/02/05 | Authentication event capture accuracy | Correctly logged scripted attempts / total scripted attempts × 100 | ≥ 90% | Test attempts and stored logs |
+| FR-02; T-02 | Filter correctness | Compare displayed and expected matching records | 100% match | Expected records and screenshots |
+| FR-02; NFR-02; T-02 | Search/filter latency | Elapsed time to display results for 10,000 events | ≤ 3 seconds | Timing records |
+| FR-03; T-03 | Timeline and event details | Compare order and fields with source dataset | 100% correct | Dataset and screenshots |
+| FR-04; T-04 | Report export fidelity | Compare exported records with selected source events | No missing or duplicates | Reports and source records |
+| FR-04; NFR-03; T-04 | Report generation time | Elapsed time for a report based on 10,000 events | ≤ 10 seconds | Timing records |
+| FR-01–04; Workflows 1–2 | User task completion | Required workflow steps successfully completed / total × 100 | 100% of required steps | Workflow checklist and reports |
+| NFR-04; T-05; S-02/05 | Dashboard access control | Unauthorized access attempts blocked; verify permitted access | 100% blocked; authorized access works | Access records and permissions |
+| NFR-05; T-05 | Cross-dataset event isolation | Query a dataset using event IDs belonging to another dataset and compare expected counts. | Zero cross-dataset records returned | Two seeded datasets, API results and rejected cross-dataset detail lookup |
+| T-05; S-01 | Environment isolation | Review network and service configuration | All isolation checks pass | Configuration and checklist |
+| S-03 | Sensitive data protection | Review stored records for real credentials and personal information | Zero exposures | Reviewed logs |
+| S-04 | Safe test interactions | Confirm attempts remain in approved isolated environment | 100% approved and isolated | Activity logs and checklist |
+| D-03/04 | Dataset compliance | Check authorization, license and sanitation, as relevant | 100% approved | Dataset references and licenses |
+
+Acceptance criteria are proposed targets pending measurement and review. They do not represent achieved results; the team will collect test evidence and report actual values.
 
 ## 7. Database Design — Minimal Two-Table Model
 
-CyberBee retains a strict **two-table** relational schema (`datasets` and `events`, plus Alembic's `alembic_version` tracking table, verified by `test_schema_and_idempotent_seed`). Sessions are aggregated dynamically via SQL `GROUP BY session_key`; rule-based findings are computed on demand; AI anomaly results are held in memory per process; and exports are streamed from memory without persistence.
+The project uses exactly TWO relational tables. Datasets group independent training runs; events contain normalized connection and authentication records. A session is represented by session_key in the events table and aggregated with SQL GROUP BY; findings are calculated when queried; exports are generated in memory. Therefore, there are no separate users, sessions, attempts, findings, or reports tables.
 
 ### 7.1 Entity-Relationship Diagram
 
+The entity-relationship model below is included as editable Mermaid source, followed by the original diagram image.
+
 ```mermaid
 erDiagram
-    DATASETS ||--o{ EVENTS : "contains (ON DELETE CASCADE)"
+    DATASETS ||--o{ EVENTS : contains
     DATASETS {
         uuid id PK
-        varchar_120 name
-        varchar_20 source_type "CHECK IN ('synthetic', 'cowrie', 'external')"
+        varchar name
+        varchar source_type
+        timestamp created_at
         text description
-        timestamptz created_at
     }
     EVENTS {
         uuid id PK
         uuid dataset_id FK
-        char_64 fingerprint "UNIQUE(dataset_id, fingerprint)"
-        varchar_128 session_key
-        timestamptz occurred_at
-        varchar_100 event_type
+        varchar fingerprint
+        varchar session_key
+        timestamp occurred_at
+        varchar event_type
         inet source_ip
-        varchar_255 username
-        boolean simulated_success "NULL for non-login events"
-        jsonb details "Empty {} for Cowrie/synthetic; safe metadata for external"
+        varchar username
+        boolean simulated_success
+        jsonb details
     }
 ```
 
-### 7.2 Data Dictionary, Migrations, and SQL Constraints
+![Database ER Diagram](img/database-er-diagram.png)
 
-Schema evolution is managed through four Alembic revisions (`0001_foundation` → `0002_dataset_sources` → `0003_restrict_dataset_sources` → `0004_external_dataset_source`).
+### 7.2 Data Dictionary and SQL Constraints
 
-| Table / column | PostgreSQL type | Constraints / defaults | Purpose |
+| Table / field | Type | Required rule | Purpose |
 | --- | --- | --- | --- |
-| `datasets.id` | `UUID` | `PK`, generated `uuid4` or deterministic `UUID`/`uuid5` | Dataset identity |
-| `datasets.name` | `VARCHAR(120)` | `NOT NULL` | Human-readable dataset name |
-| `datasets.source_type` | `VARCHAR(20)` | `NOT NULL`, `CHECK (source_type IN ('synthetic', 'cowrie', 'external'))` | Provenance classification |
-| `datasets.description` | `TEXT` | Nullable | Provenance and usage notes |
-| `datasets.created_at` | `TIMESTAMPTZ` | `NOT NULL`, `server_default=now()` | UTC creation timestamp |
-| `events.id` | `UUID` | `PK`, generated `uuid4` | Internal event ID |
-| `events.dataset_id` | `UUID` | `NOT NULL`, `FK -> datasets.id ON DELETE CASCADE` | Owning dataset |
-| `events.fingerprint` | `CHAR(64)` | `NOT NULL`, `UNIQUE(dataset_id, fingerprint)` (`uq_event_dataset_fingerprint`) | Idempotent deduplication key |
-| `events.session_key` | `VARCHAR(128)` | `NOT NULL` | Cowrie `session`, synthetic key, or external `correlation_id`/`ext-<hash>` |
-| `events.occurred_at` | `TIMESTAMPTZ` | `NOT NULL` | UTC event timestamp |
-| `events.event_type` | `VARCHAR(100)` | `NOT NULL` | Event identifier (e.g., `cowrie.login.failed`, `auth.login.failed`) |
-| `events.source_ip` | `INET` | Nullable | Canonical IPv4/IPv6 address (no scope ID) |
-| `events.username` | `VARCHAR(255)` | Nullable | Attempted username or pseudonymous ID |
-| `events.simulated_success` | `BOOLEAN` | Nullable | `False` (failed), `True` (simulated/external success), `NULL` (non-login) |
-| `events.details` | `JSONB` | `NOT NULL`, `server_default='{}'::jsonb` | `{}` for Cowrie/synthetic; `{source_id, external_event_id, metadata}` for external |
+| datasets.id | UUID | PK; generated | Dataset identity |
+| datasets.name | VARCHAR(120) | NOT NULL | Training dataset title |
+| datasets.source_type | VARCHAR(20) | NOT NULL; CHECK IN (simulated, imported) | Origin |
+| datasets.description | TEXT | Nullable | Dataset purpose |
+| datasets.created_at | TIMESTAMPTZ | NOT NULL; default now() | UTC creation time |
+| events.id | UUID | PK; generated | Internal event ID |
+| events.dataset_id | UUID | NOT NULL; FK → datasets.id ON DELETE CASCADE | Owner dataset |
+| events.fingerprint | CHAR(64) | NOT NULL; UNIQUE(dataset_id,fingerprint) | Idempotent imports |
+| events.session_key | VARCHAR(128) | NOT NULL | Original Cowrie session reference |
+| events.occurred_at | TIMESTAMPTZ | NOT NULL | UTC event time |
+| events.event_type | VARCHAR(100) | NOT NULL | Cowrie eventid |
+| events.source_ip | INET | Nullable | Authorized test source |
+| events.username | VARCHAR(255) | Nullable | Attempted username only |
+| events.simulated_success | BOOLEAN | Nullable for non-login events | True for simulated login acceptance; false for failed login |
+| events.details | JSONB | NOT NULL; default {} | Allowlisted non-secret metadata |
 
-**Indexes (`backend/app/models.py`):**
-- `ix_event_recent`: `(dataset_id, occurred_at DESC, id DESC)`
-- `ix_event_type_time`: `(dataset_id, event_type, occurred_at DESC)`
-- `ix_event_session`: `(dataset_id, session_key)`
-- `ix_event_ip_time`: `(dataset_id, source_ip, occurred_at DESC)`
+Required indexes: (dataset_id, occurred_at DESC), (dataset_id, event_type, occurred_at DESC), (dataset_id, session_key), (dataset_id, source_ip, occurred_at DESC). The unique (dataset_id, fingerprint) index prevents replay duplication. Delete dataset and events only through a localhost-only administrative action with explicit confirmation; application defaults to read-only datasets after import.
 
-### 7.3 Canonical Event Contracts
+### 7.3 Canonical Event Contract
 
-- **Cowrie JSON-lines Input:**
-  `{"eventid":"cowrie.login.failed","timestamp":"2026-12-03T10:00:00Z","session":"test-001","src_ip":"192.0.2.10","username":"student","password":"discarded"}`
-  `collector/app/normalize.py` accepts only `cowrie.session.connect` (`simulated_success=None`, `username=None`), `cowrie.login.failed` (`False`), and `cowrie.login.success` (`True`), strips `password` and all unallowlisted fields, sets `details={}`, and computes `fingerprint = sha256(json([eventid, session, utc_iso, src_ip, username]))`.
-- **External Auth JSON Input:**
-  `{"external_event_id":"portal-evt-0001","timestamp":"2026-12-14T10:15:00Z","event_type":"auth.login.failed","outcome":"failed","source_ip":"198.51.100.42","username":"user_9f82a1","correlation_id":"login-flow-881","metadata":{"auth_method":"password"}}`
-  `backend/app/services/integrations.py` maps `outcome` (`"failed"` → `False`, `"successful"` → `True`, `None` → `None`), sets `session_key` to `correlation_id` (or `ext-<sha256[:32]>`), computes `fingerprint = sha256(json([source_id, external_event_id]))`, and stores non-secret allowlisted provenance in `details`.
+Example accepted record: {"eventid":"cowrie.login.failed","timestamp":"2026-1203T10:00:00Z","session":"test-001","src_ip":"192.0.2.10","username":"student"}. The collector maps this to events.event_type, occurred_at, session_key, source_ip and username; simulated_success=false. For cowrie.login.success set simulated_success=true. Other event types keep simulated_success=null. For connection events username is null. Crucial privacy rule: Cowrie’s source login events can contain password fields. NEVER persist those fields, include them in details JSONB, retain them in collector diagnostics or export them. Keep source Cowrie logs on a temporary test-only volume; delete source logs after verification when approved, and do not commit them to GitHub.
 
-### 7.4 Seeded Datasets
+### 7.4 Seed and Query Examples
 
-Running `python -m backend.app.seed` initializes:
-1. **Synthetic Demo Data** (`5d5c596f-e689-47c6-961a-c23471f7da41`, `source_type='synthetic'`): 120 baseline `synthetic-*` events across 15 sessions (`192.0.2.1`–`192.0.2.12`) plus 65 `behavior-demo-*` sessions (`198.51.100.1`–`198.51.100.65`, with 5 late high-rate bursts in `behavior-demo-60`–`64`), totaling 80 sessions ready for findings and AI analysis.
-2. **Cowrie Captured Events** (`cf74725d-43e0-448a-8d0e-f06a0dbfa5c9`, `source_type='cowrie'`): Initially empty container target populated live by `collector`.
+Seed exactly one demo dataset named “SSH Authentication Lab” (source_type=simulated), then import at least 100 deterministic events for early feature tests. For performance tests generate 10,000 synthetic events across 100 synthetic sessions. Use reserved documentation IP ranges (192.0.2.0/24 or 198.51.100.0/24). Summary metrics are COUNT(*), COUNT(DISTINCT session_key), failed/successful login counts and grouped counts by source_ip, username and day. The event detail view always filters by BOTH dataset_id and event ID.
 
----
+## 10. Backend API, Findings and Security
 
-## 8. Backend API, Deterministic Findings and AI Anomaly Detection
+### 10.1 API Contract
 
-### 8.1 REST API Contract (`/api/v1`)
+All endpoints use /api/v1. JSON timestamps are UTC ISO 8601. Lists use page (default 1), page_size (default 25, max 100), and ascending/descending order (default newest first). Authentication is one local demo account: username and salted password hash configured through environment secrets, not stored
 
-All timestamps are serialized in UTC ISO 8601. Operator endpoints require the signed `cyberbee_session` cookie (`HttpOnly`, `SameSite=Strict`, `max_age=28800` / 8 hours, `Secure` when `COOKIE_SECURE=true`); mutating operator routes also enforce `require_origin` against `ALLOWED_ORIGINS`.
+in PostgreSQL. Login issues an HttpOnly, SameSite=Strict, signed session cookie expiring after 8 hours; logout clears it. Protect modifying requests with same-origin checks; never commit secrets. No public sign-up, password reset or multi-user permissions in MVP.
 
-| Method & endpoint | Auth & guards | Behavior |
-| --- | --- | --- |
-| `POST /auth/login` | `require_origin` | Verifies PBKDF2-SHA256 (`600,000` iterations) credentials; sets signed `cyberbee_session` cookie. |
-| `POST /auth/logout` | `require_origin` | Deletes `cyberbee_session` cookie (`204 No Content`). |
-| `GET /auth/me` | Operator cookie | Returns `{"username": ...}` without credential fields. |
-| `GET /datasets` | Operator cookie | Lists datasets ordered by name/ID with `event_count` and `last_ingested_at`. |
-| `GET /datasets/{dataset_id}/summary` | Operator cookie; `REPEATABLE READ` | Returns `event_count`, `session_count`, `failed_login_count`, `successful_login_count`, UTC `daily_activity`, top 5 `top_usernames`, and top 5 `top_source_ips`. |
-| `GET /datasets/{dataset_id}/events` | Operator cookie; `REPEATABLE READ` | Paginated (`page`, `page_size<=100`, `order=asc\|desc`) with filters (`from`, `to`, `event_type`, `source_ip`, `username`, `simulated_success`); supports deprecated standalone `limit`. |
-| `GET /datasets/{dataset_id}/events/{event_id}` | Operator cookie | Returns single `EventResponse` only if `event.dataset_id == dataset_id` (`404` otherwise). |
-| `GET /datasets/{dataset_id}/sessions` | Operator cookie; `REPEATABLE READ` | Groups by `session_key`; returns `started_at`, `ended_at`, lowest canonical `source_ip`, `event_count`, `failed_login_count`, `successful_login_count`. |
-| `GET /datasets/{dataset_id}/sessions/{session_key:path}` | Operator cookie; `REPEATABLE READ` | Returns session summary and ordered events (supports `/` in `session_key`, `<= 128` chars). |
-| `GET /datasets/{dataset_id}/findings` | Operator cookie; `REPEATABLE READ` | Runs `F-01`–`F-03` across dataset login events and returns findings matching active filters plus source-aware `rules`, `scope_description`, and `limitations`. |
-| `GET /datasets/{dataset_id}/anomalies` | Operator cookie | Reads latest in-memory `Analysis` snapshot for `dataset_id` (returns `status: "not_trained"` if none). Never triggers training. |
-| `POST /datasets/{dataset_id}/anomalies/train` | Operator cookie + `require_origin` | Starts background Isolation Forest training/scoring (`202 Accepted`) or returns `409 Conflict` if a job is already running. |
-| `GET /datasets/{dataset_id}/export?format=csv\|pdf` | Operator cookie; `REPEATABLE READ` | Streams filtered CSV or ReportLab PDF (`Cache-Control: no-store`); PDF includes ready AI snapshot if available. |
-| `POST /integrations/auth-events` | Integration Bearer + HTTPS/rate guards | Ingests a single external auth event (`201 Created` or `200 OK` duplicate). |
-| `POST /integrations/auth-events/batch` | Integration Bearer + HTTPS/rate guards | Ingests `1..100` external auth events (`201 Created` or `200 OK` all duplicate). |
-| `GET /health` | Public local | Executes `SELECT 1` and returns `{"status": "ok"}` (or `503` on DB error). |
-
-**Error Responses:** `400` invalid filter bounds/legacy params, `401` missing/expired auth, `403` origin/HTTPS/source mismatch, `404` unknown dataset/event/session, `409` concurrent AI job, `413` oversized integration payload, `422` schema/secret validation error, `429` rate limit exceeded, `503` database unavailable. Stack traces and secret values are never returned.
-
-### 8.2 Deterministic Analysis Rules (`backend/app/services/findings.py`, `investigation.py`)
-
-| Rule | Grouping & trigger | Severity | Episode merging & source adaptation |
-| --- | --- | --- | --- |
-| **F-01** | `source_ip`: `>= 5` failed logins within a 5-minute rolling window | `medium` | Overlapping qualifying 5-minute windows are merged into one episode; `cowrie`/`synthetic` matches `cowrie.login.failed`, while `external` matches `simulated_success IS False`. |
-| **F-02** | `username`: `>= 5` failed logins within a 10-minute rolling window | `low` | Overlapping qualifying 10-minute windows are merged per exact username (case-sensitive, excluding `NULL`). |
-| **F-03** | `source_ip`: `>= 3` failed logins within the 10 minutes preceding a successful login | `high` | Overlapping success windows merge; labeled *"Honeypot simulated login success (no real shell or dashboard access granted)"* for `cowrie`/`synthetic`, and *"External application authentication success (suspicious sequence indicator, not a honeypot simulation or confirmed compromise)"* for `external`. |
-
-Findings are deduplicated by `(rule, dataset_id, grouping_value, window_start)` and ordered by `(-window_end, -window_start, rule, grouping_value)`. When filters are supplied, `select_findings` evaluates rules over the dataset's authentication events and retains every finding whose `evidence_event_ids` intersect the filtered event set.
-
-### 8.3 AI Anomaly Detection Module (`backend/app/services/anomalies.py`)
-
-The mandatory AI module (`MODEL_VERSION = "session-iforest-v1"`) detects statistically unusual authentication sessions using unsupervised learning without relying on labeled attack data:
-
-- **Model & Hyperparameters:** `sklearn.ensemble.IsolationForest(n_estimators=100, max_samples="auto", contamination=0.05, random_state=42, n_jobs=1)` (scikit-learn `1.7.2`; `max_samples="auto"` draws up to 256 samples per tree).
-- **Session Loading & Quiet Period (`load_sessions`):** Aggregates login events per `session_key` (`cowrie.login.failed`/`cowrie.login.success` for `cowrie`/`synthetic`; `simulated_success IS NOT NULL` for `external`), excludes in-progress sessions whose `ended_at` is within `QUIET_PERIOD = 30 minutes` of `analysis_time`, and caps loading at `MAX_SESSIONS = 2,000` most recent sessions.
-- **Temporal Split & Leakage Prevention (`assess_sessions`):**
-  1. Sorts sessions deterministically by `(started_at, ended_at, session_key)`.
-  2. Requires at least `35` eligible sessions (`MIN_TRAINING = 30` + `MIN_HELD_OUT = 5`), otherwise returns `status: "insufficient_data"`.
-  3. Splits at `split = min(max(30, count * 4 // 5), count - 5)` (~80% earlier training, ~20% newest held-out).
-  4. Filters baseline sessions to `row.ended_at < cutoff` (`cutoff = holdout[0].started_at`) so no training session overlaps into the held-out period, and requires `>= 30` baseline sessions and `>= 2` unique feature vectors.
-- **Behavioral Feature Vector (6 dimensions, privacy-preserving):**
-  Each session excludes IDs, `source_ip`, and `username`, using only:
-  1. `log1p(failed_attempts)`
-  2. `success_ratio` (`simulated_successes / total_attempts`)
-  3. `log1p(duration_seconds)` (`ended_at - started_at`)
-  4. `log1p(attempts_per_minute)` (`attempts * 60 / max(duration_seconds, 1)`)
-  5. `sin(2π * utc_seconds_of_day / 86400)` (cyclic UTC start time)
-  6. `cos(2π * utc_seconds_of_day / 86400)`
-- **Scoring, Concurrency & Limitations:**
-  - Decision scores are inverted (`score = -model.decision_function(...)`); sessions with `score > 0` are flagged, ordered by `(-score, started_at, session_key)`, and capped at `MAX_RESULTS = 50` items.
-  - `AnalysisJobs` serializes execution with `ThreadPoolExecutor(max_workers=1)` and a thread `Lock`, storing immutable `Analysis` snapshots in memory per `dataset_id`.
-  - **Limitations:** Training uses an unlabeled baseline that may itself contain anomalies; legitimate schedule shifts or high-volume tests can trigger alerts; scores measure statistical isolation depth, not attack probability; and snapshots are cleared when the single-process backend restarts.
-
----
-
-## 9. External Authentication Event Integration (Implemented Optional Extension)
-
-CyberBee provides an optional, production-hardened HTTP/JSON ingestion API (`backend/app/api/integrations.py`, `backend/app/services/integrations.py`, documented in `docs/integrations/external-auth-events.md` and demonstrated by `examples/external_auth_demo.py`) so external web applications can forward authentication telemetry without deploying a honeypot.
-
-- **Client Configuration & Authentication:** Approved clients are configured via `INTEGRATION_CLIENTS_JSON` (array of `{source_id, dataset_name, description?, token_sha256 | token_hash, allowed_metadata_keys?}`). `source_id` must match `^[a-z0-9][a-z0-9._-]{1,63}$`. Tokens are verified in constant time (`hmac.compare_digest`) using SHA-256 or PBKDF2-HMAC-SHA256 (`600,000` iterations). Operator session cookies cannot authenticate integration endpoints, and `X-Integration-Source` / payload `source_id` must match the token's `source_id` (`403` otherwise).
-- **Transport, Size & Rate Controls:**
-  - Plain HTTP is rejected (`403`) for non-local hosts unless `INTEGRATION_TRUST_PROXY=true` with `X-Forwarded-Proto: https` (or explicit `INTEGRATION_ALLOW_INSECURE_HTTP=true` override).
-  - Request body size is capped at `INTEGRATION_MAX_PAYLOAD_BYTES` (default `131,072` bytes; `413` on violation).
-  - Thread-safe per-`(source_id, remote_ip)` sliding-window rate limiter defaults to `120` requests per `60` seconds (`429` with `Retry-After`).
-- **Payload Validation & Secret Rejection:**
-  - `ExternalAuthEventIn` (`extra="forbid"`) requires `external_event_id` (`1..128`), timezone-aware ISO 8601 `timestamp`, and `event_type` (`^[a-zA-Z0-9._:-]+$`); optional `outcome` (`"failed" | "successful" | null`), `source_ip` (IPv4/IPv6 without CIDR or `%` scope ID), `username` (`<= 255`), `correlation_id` (`<= 128`), `source_id`, and scalar `metadata` (`<= 16` entries, values `<= 256` chars).
-  - `check_raw_payload_for_secrets` recursively inspects all JSON keys and rejects (`422`) any forbidden secret key or suffix (`password`, `passwd`, `pwd`, `secret`, `token`, `access_token`, `refresh_token`, `id_token`, `api_key`, `cookie`, `authorization`, `private_key`, `credential`, `passphrase`, `jwt`, `session_token`, and `*_password`, `*_token`, etc.). If `allowed_metadata_keys` is configured for the client, unapproved metadata keys also return `422`.
-- **Dataset Isolation:** Each `source_id` maps deterministically to `uuid5(EXTERNAL_DATASET_NAMESPACE, source_id)` with `source_type='external'`.
-
----
-
-## 10. Frontend Pages and Reporting
-
-### 10.1 Hash-Routed SPA Views (`frontend/src/App.tsx`)
-
-When unauthenticated, the SPA renders an inline operator sign-in shell (`Login.tsx`) rather than a separate route; authenticated sessions display a persistent sidebar with dataset switcher, navigation, operator info, and a **Logout** button (no separate `/settings` route is implemented).
-
-| Hash route | Component | Implemented behavior |
-| --- | --- | --- |
-| `#/datasets` | `Datasets.tsx` | Lists available datasets with `source_type` badge (`Synthetic demo`, `Isolated Cowrie capture`, `External app integration`), `event_count`, UTC `last_ingested_at`, and collapsible `dataset_id`. |
-| `#/datasets/:id/overview` | `Overview.tsx` | Displays 4 summary cards, UTC daily activity bar chart, top source IPs, and top usernames with filter-preserving drill-down links into Events. |
-| `#/datasets/:id/events` | `Events.tsx` | Filter bar (`from`, `to`, `event_type`, `source_ip`, `username`, outcome), UTC-formatted event table, sort direction, pagination, and URL query synchronization. |
-| `#/datasets/:id/events/:eventId` | `EventDetail` (`Events.tsx`) | Displays single-event safe fields in UTC with a return link preserving active filters. |
-| `#/datasets/:id/sessions` | `Sessions.tsx` | Paginated session list (`session_key`, UTC start/end, source IP, counts) and chronological session timeline panel (supports `?session=` deep links). |
-| `#/datasets/:id/findings` | `Findings.tsx` | Severity summary cards, collapsible rule guide, source-aware disclaimers, and finding cards with expandable evidence event links. |
-| `#/datasets/:id/analysis` | `Analysis.tsx` | Displays model metadata (`Isolation Forest · session-iforest-v1`), job status badge, `Run analysis` trigger with `1200ms` polling while `training`, and flagged sessions table linking to `#/datasets/:id/sessions?session=...`. |
-| `#/datasets/:id/reports` | `Reports.tsx` | Active filter summary banner, CSV/PDF radio selector, and binary blob download (`credentials: "same-origin"`, `cache: "no-store"`). |
-
-### 10.2 Export Formats (`backend/app/services/reports.py`)
-
-- **CSV Export:** Header `event_id,session_key,occurred_at_utc,event_type,source_ip,username,simulated_success`. Prefixes values starting with `=`, `+`, `-`, or `@` with `'` to prevent spreadsheet formula injection. Exports every event matching active filters.
-- **PDF Export:** Multi-page A4 ReportLab document using `WenQuanYiZenHei` for full UTF-8/CJK rendering. Includes dataset provenance, UTC generation timestamp, executive summary, active filters, event statistics table, findings summary by rule and severity, up to 12 priority findings (explicitly disclosing omitted counts), **AI Analysis** section (included automatically whenever `analysis_jobs.get(dataset_id).status == "ready"`, listing sessions whose analyzed span contains a filtered event), detection rule descriptions, methodology/limitations, and source-aware footer (`"Controlled simulation / educational use"` or `"External application telemetry / investigative use"`).
-
----
-
-## 11. Implementation Delivery, Operations and Risk Controls
-
-### 11.1 Final Repository Layout
-
-```text
-honeypot/
-├── .github/workflows/foundation.yml   # CI: setup.py -> compose up -> pytest -> frontend build & vitest -> down
-├── compose.yaml                       # Multi-zone orchestration (db, migrate, backend, frontend, cowrie, collector, ssh-client)
-├── .env.example                       # Environment template (no secrets committed)
-├── scripts/setup.py                   # Interactive .env generator (PBKDF2 operator hash, DB creds, signing key)
-├── honeypot/                          # Cowrie 3.1.10 Dockerfile, config/cowrie.cfg, config/userdb.txt, client.Dockerfile
-├── collector/                         # Python 3.12 Cowrie JSONL tailer, normalizer, and tests
-├── backend/
-│   ├── alembic/versions/              # 0001_foundation .. 0004_external_dataset_source
-│   ├── app/
-│   │   ├── api/                       # auth, datasets, summary, events, sessions, findings, anomalies, reports, integrations
-│   │   ├── services/                  # filters, findings, investigation, anomalies, reports, integrations
-│   │   ├── auth.py, config.py, dataset_sources.py, db.py, main.py, models.py, schemas.py, seed.py
-│   └── tests/                         # 9 pytest suites covering all endpoints, AI, external auth & 10k export
-├── frontend/src/                      # React + TypeScript SPA, API client, and 8 Vitest test suites
-├── docs/integrations/external-auth-events.md
-└── examples/external_auth_demo.py     # Standalone server-side external auth integration demo
-```
-
-### 11.2 Environment Variables and Runbook
-
-| Variable | Handling & purpose |
+| Method / endpoint | Specified behavior |
 | --- | --- |
-| `POSTGRES_PASSWORD`, `DATABASE_URL` | Generated by `scripts/setup.py` into ignored `.env`; `db` accessible only on internal `data` network. |
-| `DEMO_USERNAME`, `DEMO_PASSWORD_HASH` | Single local operator (`operator`); salted PBKDF2-SHA256 (`600,000` iterations). |
-| `SESSION_SIGNING_KEY` | Random 48-byte URL-safe secret generated at setup for `itsdangerous` cookie signing. |
-| `COOKIE_SECURE`, `ALLOWED_ORIGINS` | Cookie `Secure` flag (default false for local HTTP) and allowed origin list (`localhost:5173`, `localhost:8000`). |
-| `COWRIE_LOG_PATH` | Read-only Cowrie JSON log path inside `collector` (`/logs/cowrie.json`). *(Replaces obsolete `CYBERBEE_DATASET_ID`.)* |
-| `API_PORT`, `FRONTEND_PORT` | Optional host loopback port overrides (defaults `8000` and `5173`). |
-| `INTEGRATION_CLIENTS_JSON` | Optional JSON array of approved external integration clients (`source_id`, `dataset_name`, `token_sha256`/`token_hash`, `allowed_metadata_keys`). |
-| `INTEGRATION_RATE_LIMIT_PER_MINUTE`, `INTEGRATION_RATE_WINDOW_SECONDS`, `INTEGRATION_MAX_PAYLOAD_BYTES`, `INTEGRATION_TRUST_PROXY`, `INTEGRATION_ALLOW_INSECURE_HTTP` | Optional tuning and TLS-proxy controls for `/api/v1/integrations/*`. |
+| POST /auth/login | Validate local demo credentials; issue 8-hour session cookie; return generic error on failure. |
+| POST /auth/logout | Clear cookie; require same origin. |
+| GET /auth/me | Return demo account state without credential fields. |
+| GET /datasets | List available seeded/imported datasets. |
+| GET /datasets/{id}/summary | Return event/session counts, login outcomes, per-day series, top usernames/source IPs. |
+| GET /datasets/{id}/events | Query filters: from, to, event_type, source_ip, username, simulated_success; paginate; include safe fields only. |
+| GET /datasets/{id}/events/{eventId} | Return detail only if event belongs to dataset. |
+| GET /datasets/{id}/sessions | Aggregate by session_key; show start/end times, event/login counts, source IP. |
+| GET /datasets/{id}/sessions/{sessionKey} | Return ordered events in session. |
+| GET /datasets/{id}/findings | Run fixed three rules on filtered events and return calculated findings, not stored rows. |
+| GET /datasets/{id}/export?format=csv\|pdf | Apply same authorized filters, stream report directly; do not save file to DB. |
+| GET /health | Local liveness and DB connectivity without details. |
 
-**Standard Startup & Verification Commands:**
-1. `python scripts/setup.py`
-2. `docker compose config --quiet`
-3. `docker compose up -d --build --wait --wait-timeout 120`
-4. `docker compose exec -T backend python -m pytest -q backend/tests collector/tests`
-5. `docker compose exec -T frontend npm run build` and `docker compose exec -T frontend npm test`
+### 10.2 Deterministic Analysis Rules
 
----
+| Rule | Trigger and grouping | Displayed result |
+| --- | --- | --- |
+| F-01 Repeated failures | At least 5 failed SSH login events from one source IP within any rolling 5-minute window. | Medium severity; IP, window, attempt count and evidence event IDs. |
+| F-02 Repeated username | At least 5 failed SSH login events for one username within 10 minutes in a dataset. | Low severity; username, count, dates and event IDs. |
+| F-03 Simulated success after failure | For one source IP, at least 3 failed logins followed by a simulated success within 10 minutes. | High severity training alert; clearly label success as honeypot simulation. |
 
-## 12. Scope Boundaries, Technical Baseline and References
+Findings are recomputed from database records. Deduplicate finding display by rule + dataset + grouping key + window start; order newest first. Show event links so every alert is traceable. AI-based grouping remains outside the MVP and is not required for acceptance.
 
-### 12.1 Explicit Scope Limits
+### 10.3 Error Handling and Performance
 
-CyberBee intentionally excludes: public internet exposure without operator-managed TLS termination, real victim credential storage, interactive shell/malware capture beyond Cowrie's disabled-channel emulation, active external scanning, threat-actor attribution, enterprise multi-user RBAC/SSO, external LLM/cloud AI API calls, persistent server-side report history, and automated email alerting. Unlike the original planning baseline, **local unsupervised AI anomaly detection (`session-iforest-v1`)** and **server-to-server external authentication ingestion (`/api/v1/integrations/auth-events`)** are implemented and supported.
+Return 400 for bad filters, 401 for missing/expired authentication, 404 for nonexistent dataset or event, 422 for invalid request values and 500 with generic message for unexpected errors. API must not show source passwords or full stack traces. Benchmarks: search/filter results within 3 seconds for 10,000 rows, CSV/PDF report generation within 10 seconds for a 10,000-row dataset, and correct event capture for at least 90% of scripted events, as already proposed in Section 3. Test each result using repeatable fixtures before claiming compliance.
 
-### 12.2 Final Implementation Baseline Summary
+## 11. Frontend Pages and Reporting
 
-| Area | Final implemented state |
+| View | Contents and required behavior |
 | --- | --- |
-| **Honeypot & collector** | Cowrie `3.1.10` (SSH-only, `ssh-lab` internal network) + Python 3.12 collector routed strictly to `COWRIE_DATASET_ID` (`cowrie`). |
-| **Synthetic demo data** | `backend/app/seed.py` seeds 80 sessions (120 baseline events + 65 behavioral demo sessions) into `SYNTHETIC_DATASET_ID` (`synthetic`). |
-| **External auth integration** | Implemented optional extension (`POST /api/v1/integrations/auth-events[/batch]`) routing per-`source_id` into isolated `external` datasets. |
-| **Database** | PostgreSQL 16 with two application tables (`datasets`, `events`) and Alembic migrations `0001`–`0004`. |
-| **Analysis & AI** | Three deterministic rules (`F-01`–`F-03`) + mandatory scikit-learn `1.7.2` Isolation Forest (`session-iforest-v1`) with explicit async training and in-memory snapshots. |
-| **Dashboard & exports** | React 19 / TypeScript / Vite SPA (`Datasets`, `Overview`, `Events`, `Sessions`, `Findings`, `AI Analysis`, `Reports`) + on-demand CSV/PDF downloads. |
+| /login | Demo operator login with validation and generic error messages. |
+| /datasets | Datasets table; select “SSH Authentication Lab”. |
+| /datasets/:id/overview | Cards: total events, unique sessions, failed logins, simulated successes. Charts: daily attempts and most frequent source IPs. |
+| /datasets/:id/events | Timestamped events table with source IP, event type, username and success flag; filters, paging and row detail. |
+| /datasets/:id/sessions | Session list generated from grouped event records; select session to see timeline. |
+| /datasets/:id/findings | Rule-based cards with category, severity and linked evidence. |
+| /datasets/:id/reports | Choose CSV or PDF and active filters; download immediately without stored report history. |
+| /settings | View demo session information; logout. |
 
-### 12.3 References
+### 11.1 User Experience and Export Format
 
-- `[R1]` Cowrie Documentation & Output Event Reference — https://docs.cowrie.org/en/stable/OUTPUT.html
-- `[R2]` FastAPI Documentation — https://fastapi.tiangolo.com/
-- `[R3]` PostgreSQL 16 Documentation — https://www.postgresql.org/docs/16/
-- `[R4]` SQLAlchemy 2 & Alembic Documentation — https://docs.sqlalchemy.org/en/20/ ; https://alembic.sqlalchemy.org/
-- `[R5]` scikit-learn `IsolationForest` Documentation — https://scikit-learn.org/stable/modules/generated/sklearn.ensemble.IsolationForest.html
-- `[R6]` Docker Compose Documentation — https://docs.docker.com/compose/
-- `[R7]` React & Vite Documentation — https://react.dev/ ; https://vite.dev/
-- `[R8]` ReportLab User Guide — https://docs.reportlab.com/
-- `[R9]` OWASP Password Storage Cheat Sheet — https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html
+Keep the selected dataset visible in the navigation. All dates in the UI use UTC with timezone label. Loading, no-results and error states must be provided on every data view. Controls must support keyboard navigation and readable contrast. Never display raw passwords. Event exports use columns: event_id, session_key, occurred_at_utc, event_type, source_ip, username, simulated_success. Escape CSV fields starting with =, +, -, or @ to mitigate spreadsheet formula injection. PDF reports show dataset, UTC generation time, active filters, aggregate counts and finding summaries, plus “Controlled simulation / educational use”.
+
+## 12. Implementation Roadmap and Delivery Checklist
+
+This is a sequence from the start of implementation. Each stage has a concrete completion gate. Team members can work in parallel only after shared API and event contracts are agreed.
+
+| Week / stage | Deliverables | Definition of done |
+| --- | --- | --- |
+| 1 — Repo + isolation | GitHub structure; Docker Compose; Cowrie SSH-only test service; test client; .env.example; documented port/network isolation. | Only authorized test client can reach honeypot; no public exposed service; services start from README. |
+| 2 — Database + API shell | Two tables, Alembic migration, seeded dataset; FastAPI /health, login/logout, dataset endpoint. | Fresh migrations pass; demo account logs in; two-table schema matches Section 8. |
+| 3 — Collector | Cowrie JSON parser, allowlist, password stripping, event fingerprint, database ingestion. | Simulated success and failures reach DB; replay adds no duplicate; stored events have no secrets. |
+| 4 — Dataset analysis UI | Summary/filter/session API; React login, datasets, overview, events, sessions. | User can select dataset, filter and inspect a correct time-ordered SSH session. |
+| 5 — Findings + exports | Implement three deterministic rules; findings page; CSV/PDF downloads. | Rule fixtures yield exact expected findings; downloaded reports match filtered rows. |
+| 6 — Functional + security tests | T-01–T-05, data source checks and safeguards; local unauthorized access and isolation validation. | All cases have pass/fail evidence; access outside approved zone blocked. |
+| 7 — Benchmark + robustness | 10,000-event fixture, capture accuracy, 3-second search, 10-second reports, restart/replay tests. | Actual measurements recorded; failures fixed or explicitly reported. |
+| 8 — Consolidation | Clean setup README, screenshots, architecture/ERD, test evidence, final group review. | Another member can deploy and reproduce the two user workflows unaided. |
+
+### 12.1 Repository Layout
+
+cyberbee/ → infra/ (compose and configuration), honeypot/ (Cowrie settings), collector/ (reader and tests), backend/ (FastAPI, SQLAlchemy, migrations, tests), frontend/ (React), tests/fixtures/ (synthetic JSONL and expectations), docs/ (architecture, setup, acceptance evidence), .github/workflows/ (CI checks). Each pull request links an issue, explains verification, and requires one teammate review. Do not commit .env files, authentic credentials, raw SSH source logs, database volumes or generated reports.
+
+### 12.2 Milestone Dependencies
+
+Critical path: Cowrie configuration → normalized event contract → database migration → collector → filtered API → UI → rules and exports → integrated tests → benchmark. Frontend screens may be developed against mocked JSON responses while the collector is built. Unit tests for deterministic rules can run from fixtures without starting Cowrie.
+
+### 12.3 Acceptance and Demo Script
+
+Start the isolated stack from README; log in; select the seeded dataset; generate controlled SSH failed and simulated accepted logins from the test client; verify timestamps and source IPs; navigate to events and one session; apply date/type/IP filters; trigger and inspect one rule-based finding; export matching CSV and PDF; demonstrate rejected unauthorized dashboard access; show the recorded 10,000-row performance results. Record discrepancies honestly if any step fails.
+
+## 11. Operations, Risk Controls and Remaining Gates
+
+### 11.1 Environment and Runbook
+
+| Configuration | Specified handling |
+| --- | --- |
+| DATABASE_URL | Internal PostgreSQL URL supplied through .env; never exposed to browser. |
+| DEMO_USERNAME / DEMO_PASSWORD_HASH | Operator-only credentials provided locally; no defaults committed. |
+| SESSION_SIGNING_KEY | Random local secret generated at setup; rotate before demonstrations if exposed. |
+| CYBERBEE_DATASET_ID | ID of seed dataset used by collector; set before ingesting events. |
+| COWRIE_LOG_PATH | Read-only mounted Cowrie JSON-lines file path for collector. |
+| Ports and networks | UI/API available on localhost only. Cowrie port 2222 accessible only inside dedicated test network. Database internal network only. |
+| Startup/shutdown | docker compose up -d --build; run Alembic upgrade; load fixtures; docker compose down (keep data volume for ordinary shutdown). |
+
+### 11.2 Quality Checks and Risks
+
+Run Python formatting/static checks, pytest and API tests, frontend build/type check, browser end-to-end flows and a fresh-install deployment check before declaring a milestone complete. CI runs without connecting to any external SSH target. Risk mitigations: isolated honeypot network, password removal before DB storage, synthetic datasets, reproducible imports, strict two-table schema and limiting the MVP to SSH authentication telemetry. If Cowrie logging differs from assumptions, capture a synthetic fixture and update the collector mapping rather than widening project scope.
+
+### 11.3 Explicit Scope Limits
+
+Not included: public internet deployment, real victim credential collection, shell/command simulation beyond the Cowrie service’s inherent capabilities, malware downloads, active scanning, attack attribution, enterprise SSO, multi-user roles, model training, external AI calls, automatic email alerts or persistent reports. These exclusions keep the proposed platform buildable with existing resources while retaining the educational and enterprise-training workflows.
+
+### 11.4 Approval and Validation Gates
+
+The team can follow the defined technical baseline without making routine architecture choices. External authorization is still required for any network exposure beyond the isolated local lab; local host resources and applicable university network policies must be checked before running the stack. The numerical acceptance targets remain provisional until measured and reviewed. No tests, deployments or results are claimed as already completed.
+
+## 12. Technical Feasibility, Design Baseline and References
+
+### 12.1 Feasibility and Dependencies
+
+The scoped MVP uses free/open-source software and existing team computers. It is intentionally limited to an SSH authentication honeypot, a two-table database, deterministic analysis and local dashboard/reporting. The implementation sequence and objective exit checks are set out in Section 11. Main dependencies: Docker-capable team computer, approved isolated network, synthetic SSH test client, reviewed Cowrie settings and time for integration/performance tests. External network exposure remains excluded. All working assumptions are specified in Sections 4, 8–12.
+
+### 12.2 Confirmed Choices and External Gates
+
+| Decision | Current position / next step | Confirmation |
+| --- | --- | --- |
+| Honeypot | Cowrie, SSH-only; isolated simulated authentication | Only local test access |
+| Backend and collector | Python 3.12 / FastAPI / sanitized JSON lines | Use synthetic test fixtures |
+| Database | PostgreSQL with TWO tables: datasets, events | Migration checked at setup |
+| Dashboard | React + TypeScript + Vite; local-only demo account | Single account for MVP |
+| Reports | CSV and PDF generated on demand; no persistence | Verify safe exports |
+| AI grouping | Excluded from MVP | Optional future extension |
+
+### 12.3 References and Official Technical Documentation
+
+[R1] Cowrie, Output Event Code Reference — https://docs.cowrie.org/en/stable/OUTPUT.html [R2] Cowrie project and installation — https://docs.cowrie.org/ [R3] FastAPI official documentation — https://fastapi.tiangolo.com/ [R4] PostgreSQL 16 documentation — https://www.postgresql.org/docs/16/ [R5] SQLAlchemy 2 documentation — https://docs.sqlalchemy.org/en/20/ ; Alembic — https://alembic.sqlalchemy.org/ [R6] Docker Compose documentation — https://docs.docker.com/compose/ [R7] React documentation — https://react.dev/ ; Vite — https://vite.dev/ [R8] OWASP Password Storage Cheat Sheet — https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html
