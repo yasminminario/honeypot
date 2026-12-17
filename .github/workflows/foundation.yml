@@ -24,7 +24,7 @@ jobs:
       - name: Start lab services
         run: docker compose up -d --build --wait --wait-timeout 120
       - name: Python foundation tests
-        run: docker compose exec -T backend python -m pytest -q backend/tests collector/tests
+        run: docker compose exec -T backend python -m pytest -q -p no:cacheprovider backend/tests collector/tests
       - name: Frontend build and unit test
         run: |
           docker compose exec -T frontend npm run build

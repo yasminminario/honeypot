@@ -8,4 +8,5 @@ RUN apt-get update \
 RUN pip install --no-cache-dir -r requirements.txt
 COPY backend backend
 COPY collector collector
+COPY ml/evaluation ml/evaluation
 USER 10001

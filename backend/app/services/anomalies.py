@@ -21,6 +21,7 @@ MIN_HELD_OUT = 5
 MAX_SESSIONS = 2_000
 MAX_RESULTS = 50
 QUIET_PERIOD = timedelta(minutes=30)
+MODEL_CONFIG = dict(n_estimators=100, max_samples="auto", contamination=0.05, random_state=42, n_jobs=1)
 logger = logging.getLogger(__name__)
 
 
@@ -85,6 +86,21 @@ class Analysis:
     message: str | None = None
 
 
+def fit_baseline(baseline: list[SessionBehavior]) -> IsolationForest | None:
+    vectors = [row.vector() for row in baseline]
+    if len(vectors) < MIN_TRAINING or len(set(vectors)) < 2:
+        return None
+    return IsolationForest(**MODEL_CONFIG).fit(vectors)
+
+
+def score_sessions(model: IsolationForest, sessions: list[SessionBehavior]) -> list[Anomaly]:
+    scores = -model.decision_function([row.vector() for row in sessions])
+    return [
+        Anomaly(row.session_key, row.started_at, row.ended_at, float(score), row.features)
+        for row, score in zip(sessions, scores, strict=True)
+    ]
+
+
 def assess_sessions(sessions: list[SessionBehavior], analysis_time: datetime) -> Analysis:
     ordered = sorted(sessions, key=lambda row: (row.started_at, row.ended_at, row.session_key))
     count = len(ordered)
@@ -99,24 +115,15 @@ def assess_sessions(sessions: list[SessionBehavior], analysis_time: datetime) ->
     cutoff = holdout[0].started_at
     # Keep training sessions entirely before the held-out period.
     baseline = [row for row in ordered[:split] if row.ended_at < cutoff]
-    vectors = [row.vector() for row in baseline]
-    if len(baseline) < MIN_TRAINING or len(set(vectors)) < 2:
+    model = fit_baseline(baseline)
+    if model is None:
         return Analysis(
             "insufficient_data", available_sessions=count, training_sessions=len(baseline),
             analysis_time=analysis_time, training_cutoff=cutoff,
             message="The earlier period needs at least 30 varied sessions that end before the scoring period.",
         )
 
-    model = IsolationForest(
-        n_estimators=100, max_samples="auto", contamination=0.05, random_state=42, n_jobs=1,
-    )
-    model.fit(vectors)
-    # Invert the decision margin so a positive value indicates an anomaly.
-    scores = -model.decision_function([row.vector() for row in holdout])
-    anomalies = [
-        Anomaly(row.session_key, row.started_at, row.ended_at, float(score), row.features)
-        for row, score in zip(holdout, scores, strict=True) if score > 0
-    ]
+    anomalies = [item for item in score_sessions(model, holdout) if item.score > 0]
     anomalies.sort(key=lambda result: (-result.score, result.started_at, result.session_key))
     return Analysis(
         "ready", available_sessions=count, training_sessions=len(baseline), scored_sessions=len(holdout),
@@ -125,19 +132,21 @@ def assess_sessions(sessions: list[SessionBehavior], analysis_time: datetime) ->
     )
 
 
+def authentication_filter(source_type: str):
+    if source_type == "external":
+        return Event.simulated_success.is_not(None)
+    return (
+        ((Event.event_type == FAILED_EVENT_TYPE) & Event.simulated_success.is_(False))
+        | ((Event.event_type == SUCCESS_EVENT_TYPE) & Event.simulated_success.is_(True))
+    )
+
+
 def load_sessions(dataset_id: UUID, analysis_time: datetime) -> list[SessionBehavior]:
     # Aggregate authentication events and exclude sessions still active at the cutoff.
     ended_at = func.max(Event.occurred_at)
     with engine().connect() as connection:
         source_type = connection.scalar(select(Dataset.source_type).where(Dataset.id == dataset_id))
-        outcome_filter = (
-            Event.simulated_success.is_not(None)
-            if source_type == "external"
-            else (
-                ((Event.event_type == FAILED_EVENT_TYPE) & Event.simulated_success.is_(False))
-                | ((Event.event_type == SUCCESS_EVENT_TYPE) & Event.simulated_success.is_(True))
-            )
-        )
+        outcome_filter = authentication_filter(source_type)
         query = select(
             Event.session_key,
             func.min(Event.occurred_at).label("started_at"),
