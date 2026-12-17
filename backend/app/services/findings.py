@@ -147,6 +147,7 @@ class FindingRecord:
     simulated_success_label: str | None
     description: str
     evidence_event_ids: tuple[UUID, ...]
+    evidence_session_keys: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

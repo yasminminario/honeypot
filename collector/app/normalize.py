@@ -5,6 +5,7 @@ import json
 
 OUTCOMES = {
     "cowrie.session.connect": None,
+    "cowrie.session.closed": None,
     "cowrie.login.failed": False,
     "cowrie.login.success": True,
 }

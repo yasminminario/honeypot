@@ -1,4 +1,5 @@
 """Shared evidence selection for Findings and PDF exports."""
+from dataclasses import replace
 from uuid import UUID
 
 from sqlalchemy import and_, select
@@ -54,7 +55,7 @@ def select_findings(
         else Event.event_type.in_((FAILED_EVENT_TYPE, SUCCESS_EVENT_TYPE))
     )
     rows = db.execute(select(
-        Event.id, Event.dataset_id, Event.occurred_at, Event.event_type,
+        Event.id, Event.dataset_id, Event.occurred_at, Event.event_type, Event.session_key,
         Event.source_ip, Event.username, Event.simulated_success,
         and_(*filters.to_conditions(dataset_id)).label("matches_scope"),
     ).where(
@@ -62,8 +63,11 @@ def select_findings(
         outcome_filter,
     )).all()
     matching_ids = {row.id for row in rows if row.matches_scope}
+    session_keys = {row.id: row.session_key for row in rows}
     findings = evaluate_findings(dataset_id, rows, source_type=source_type)
     return summarize_findings(dataset_id, tuple(
-        finding for finding in findings.items
+        replace(finding, evidence_session_keys=tuple(dict.fromkeys(
+            session_keys[event_id] for event_id in finding.evidence_event_ids
+        ))) for finding in findings.items
         if not matching_ids.isdisjoint(finding.evidence_event_ids)
     ))

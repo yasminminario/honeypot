@@ -292,6 +292,7 @@ def test_external_dataset_analytics_findings_and_reports_compatibility(client, i
     assert findings_body["summary"]["by_rule"] == {"F-01": 1, "F-02": 1, "F-03": 1}
     assert "real application outcomes" in findings_body["limitations"].lower()
     f03 = next(item for item in findings_body["items"] if item["rule"] == "F-03")
+    assert f03["evidence_session_keys"] == ["flow-42"]
     assert "honeypot" not in f03["title"].lower()
     assert "simulated" not in f03["title"].lower()
     assert "not a honeypot simulation" in f03["simulated_success_label"].lower()

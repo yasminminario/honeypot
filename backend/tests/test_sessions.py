@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+import json
 from urllib.parse import quote
 from uuid import uuid4
 
@@ -8,16 +9,43 @@ from sqlalchemy import delete
 
 from backend.app.auth import signer
 from backend.app.config import COOKIE
-from backend.app.dataset_sources import SYNTHETIC_DATASET_ID
+from backend.app.dataset_sources import COWRIE_DATASET_ID, SYNTHETIC_DATASET_ID
 from backend.app.db import engine
 from backend.app.main import app
 from backend.app.models import Dataset, Event
+from collector.app.normalize import normalize
+from collector.app.worker import persist
 
 ROOT = "/api/v1/datasets"
 FAILED = "cowrie.login.failed"
 SUCCESS = "cowrie.login.success"
 CONNECTED = "cowrie.session.connect"
 BASE_TIME = datetime(2026, 3, 1, 10, 0, 0, tzinfo=timezone.utc)
+
+
+def test_cowrie_lifecycle_ingestion_deduplicates_and_preserves_sessions(client):
+    keys = [uuid4().hex, uuid4().hex]
+    root = f"{ROOT}/{COWRIE_DATASET_ID}/sessions"
+    try:
+        for key in keys:
+            for offset, event_type in enumerate((CONNECTED, FAILED, SUCCESS, "cowrie.session.closed")):
+                record = normalize(json.dumps({
+                    "eventid": event_type, "session": key, "src_ip": "192.0.2.10",
+                    "timestamp": (BASE_TIME + timedelta(seconds=offset)).isoformat(),
+                    "username": "student",
+                }).encode())
+                persist(record)
+                persist(record)
+        for key in keys:
+            response = client.get(f"{root}/{key}")
+            assert response.status_code == 200
+            events = response.json()["events"]
+            assert [event["event_type"] for event in events] == [CONNECTED, FAILED, SUCCESS, "cowrie.session.closed"]
+            assert [event["simulated_success"] for event in events] == [None, False, True, None]
+            assert {event["session_key"] for event in events} == {key}
+    finally:
+        with engine().begin() as connection:
+            connection.execute(delete(Event).where(Event.dataset_id == COWRIE_DATASET_ID, Event.session_key.in_(keys)))
 
 
 @pytest.fixture

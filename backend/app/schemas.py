@@ -123,6 +123,7 @@ class FindingResponse(BaseModel):
     simulated_success_label: str | None
     description: str
     evidence_event_ids: list[UUID]
+    evidence_session_keys: list[str]
 
 
 class FindingsSummary(BaseModel):

@@ -13,11 +13,11 @@ from uuid import UUID
 
 from fastapi import HTTPException, Request
 from sqlalchemy import select
-from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from ..dataset_sources import ensure_external_dataset
 from ..models import Event
+from .event_persistence import insert_event_once
 from ..schemas import (
     ExternalAuthBatchResponse,
     ExternalAuthEventIn,
@@ -270,12 +270,7 @@ def ingest_external_events(
     duplicate_count = 0
 
     for item, record in normalized_pairs:
-        stmt = (
-            insert(Event)
-            .values(dataset_id=dataset_id, **record)
-            .on_conflict_do_nothing(constraint="uq_event_dataset_fingerprint")
-            .returning(Event.id, Event.occurred_at)
-        )
+        stmt = insert_event_once(dataset_id, record).returning(Event.id, Event.occurred_at)
         inserted = connection.execute(stmt).first()
         if inserted is not None:
             event_id, occurred_at = inserted

@@ -17,6 +17,7 @@ export type Finding = {
   simulated_success_label: string | null;
   description: string;
   evidence_event_ids: string[];
+  evidence_session_keys?: string[];
 };
 export type FindingsResponse = {
   dataset_id: string;
@@ -45,6 +46,10 @@ export async function getFindings(datasetId: string, initialQuery = "", signal?:
 export function findingEvidenceHref(datasetId: string, eventId: string, initialQuery = ""): string {
   const query = findingFilters(initialQuery);
   return `#/datasets/${encodeURIComponent(datasetId)}/events/${encodeURIComponent(eventId)}${query ? `?${query}` : ""}`;
+}
+
+export function findingSessionHref(datasetId: string, sessionKey: string): string {
+  return `#/datasets/${encodeURIComponent(datasetId)}/sessions?${new URLSearchParams({ session: sessionKey })}`;
 }
 
 type ViewProps = { datasetId: string; datasetSourceType?: string; initialQuery?: string; data: FindingsResponse };
@@ -87,6 +92,12 @@ export function FindingsView({ datasetId, datasetSourceType, initialQuery = "", 
           <dt>{datasetSourceType === "external" ? "Successful logins" : "Simulated successful logins"}</dt><dd>{finding.simulated_success_count}</dd>
         </dl>
         {finding.simulated_success_label && <p>{finding.simulated_success_label}</p>}
+        {!!finding.evidence_session_keys?.length && <details className="dataset-details">
+          <summary>Sessions for AI assessment ({finding.evidence_session_keys.length})</summary>
+          <ul>{finding.evidence_session_keys.map(key => <li key={key}>
+            <a href={findingSessionHref(datasetId, key)}>{key}</a>
+          </li>)}</ul>
+        </details>}
         <details className="dataset-details">
           <summary>Evidence events ({finding.evidence_event_ids.length})</summary>
           {finding.evidence_event_ids.length === 0 ? <p>No evidence events.</p> : <ol className="evidence-list">{finding.evidence_event_ids.map((id, index) => <li key={`${id}:${index}`}><a href={findingEvidenceHref(datasetId, id, initialQuery)}>View evidence event {index + 1}</a><code>{id}</code></li>)}</ol>}
